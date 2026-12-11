@@ -13,7 +13,7 @@ window.__ModuleLoader__.load({
 
       async function capture() {
         setBusy(true);
-        setMessage('拖动框选，Esc 取消');
+        setMessage('拖动框选，双击框内或按 Enter 截图，Esc 取消');
         try {
           const response = await fetch('/dsh-ratio-screenshot/capture/' + preset, {
             method: 'POST',
@@ -69,7 +69,7 @@ window.__ModuleLoader__.load({
             inject: () => ({}),
           }, () => h('main', { style: { padding: 24 } },
             h('h1', null, '小红书比例截图'),
-            h('p', null, '选比例后拖动框选。PNG 保存到桌面并复制到剪贴板。'),
+            h('p', null, '选比例后框选，可拖动选区调整位置。双击框内或按 Enter 截图，PNG 保存到桌面并复制到剪贴板。'),
             h(CaptureButton))));
         });
 

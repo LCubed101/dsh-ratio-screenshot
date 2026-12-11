@@ -12,21 +12,30 @@
 @property CGFloat ratio;
 @property NSPoint start;
 @property NSRect selected;
+@property NSRect selectionAtMouseDown;
+@property BOOL movingSelection;
 @property(copy) void (^finish)(NSRect);
 @end
 
 @implementation Selection
 - (BOOL)acceptsFirstResponder { return YES; }
-- (void)resetCursorRects { [self addCursorRect:self.bounds cursor:NSCursor.crosshairCursor]; }
+- (void)resetCursorRects {
+    [self addCursorRect:self.bounds cursor:NSCursor.crosshairCursor];
+    if (!NSIsEmptyRect(self.selected)) [self addCursorRect:self.selected cursor:NSCursor.openHandCursor];
+}
 - (void)drawRect:(NSRect)dirty {
     NSBezierPath *shade = [NSBezierPath bezierPathWithRect:self.bounds];
     [shade appendBezierPathWithRect:self.selected];
     shade.windingRule = NSWindingRuleEvenOdd;
     [[NSColor colorWithWhite:0 alpha:0.48] setFill];
     [shade fill];
+    // Borderless windows pass pointer events through fully transparent pixels.
+    [[NSColor colorWithWhite:0 alpha:0.02] setFill];
+    NSRectFillUsingOperation(self.selected, NSCompositingOperationSourceOver);
     [NSColor.whiteColor setStroke];
     [NSBezierPath strokeRect:self.selected];
-    NSString *hint = @"拖动框选 · 松开截图 · Esc 取消";
+    NSString *hint = NSIsEmptyRect(self.selected) ? @"按住拖动框选 · Esc 取消" :
+        @"拖动框内移动 · 双击框内或按 Enter 截图 · Esc 取消";
     NSDictionary *style = @{NSFontAttributeName: [NSFont systemFontOfSize:16],
                             NSForegroundColorAttributeName: NSColor.whiteColor};
     CGFloat width = [hint sizeWithAttributes:style].width;
@@ -35,26 +44,53 @@
 }
 - (void)mouseDown:(NSEvent *)event {
     self.start = [self convertPoint:event.locationInWindow fromView:nil];
+    self.selectionAtMouseDown = self.selected;
+    self.movingSelection = NSPointInRect(self.start, self.selected);
+    [self.window makeFirstResponder:self];
 }
 - (void)mouseDragged:(NSEvent *)event {
     NSPoint start = self.start;
     NSPoint end = [self convertPoint:event.locationInWindow fromView:nil];
+    if (self.movingSelection) {
+        NSRect moved = NSOffsetRect(self.selectionAtMouseDown, end.x - start.x, end.y - start.y);
+        moved.origin.x = MAX(NSMinX(self.bounds), MIN(moved.origin.x, NSMaxX(self.bounds) - NSWidth(moved)));
+        moved.origin.y = MAX(NSMinY(self.bounds), MIN(moved.origin.y, NSMaxY(self.bounds) - NSHeight(moved)));
+        self.selected = moved;
+        self.needsDisplay = YES;
+        return;
+    }
     BOOL right = end.x >= start.x, up = end.y >= start.y;
     CGFloat maxWidth = right ? NSMaxX(self.bounds) - start.x : start.x;
     CGFloat maxHeight = up ? NSMaxY(self.bounds) - start.y : start.y;
-    CGFloat width = MIN(MIN(fabs(end.x - start.x), maxWidth),
-                        MIN(fabs(end.y - start.y), maxHeight) * self.ratio);
+    CGFloat requestedWidth = MAX(fabs(end.x - start.x), fabs(end.y - start.y) * self.ratio);
+    CGFloat width = MIN(requestedWidth, MIN(maxWidth, maxHeight * self.ratio));
     CGFloat height = width / self.ratio;
     self.selected = NSMakeRect(right ? start.x : start.x - width,
                                up ? start.y : start.y - height, width, height);
     self.needsDisplay = YES;
 }
 - (void)mouseUp:(NSEvent *)event {
+    if (self.movingSelection && event.clickCount == 2 &&
+        fabs(event.locationInWindow.x - [self convertPoint:self.start toView:nil].x) < 3 &&
+        fabs(event.locationInWindow.y - [self convertPoint:self.start toView:nil].y) < 3) {
+        self.finish(self.selected);
+        return;
+    }
     [self mouseDragged:event];
-    if (NSWidth(self.selected) >= 12 && NSHeight(self.selected) >= 12) self.finish(self.selected);
+    if (NSWidth(self.selected) < 12 || NSHeight(self.selected) < 12) {
+        self.selected = self.selectionAtMouseDown;
+        self.needsDisplay = YES;
+    }
+    self.movingSelection = NO;
+    [self.window invalidateCursorRectsForView:self];
 }
 - (void)keyDown:(NSEvent *)event {
-    if (event.keyCode == 53) self.finish(NSZeroRect);
+    if (event.keyCode == 53) {
+        self.finish(NSZeroRect);
+    } else if ((event.keyCode == 36 || event.keyCode == 76) &&
+               NSWidth(self.selected) >= 12 && NSHeight(self.selected) >= 12) {
+        self.finish(self.selected);
+    }
 }
 @end
 
