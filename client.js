@@ -2,6 +2,8 @@ window.__ModuleLoader__.load({
   id: 'dsh-ratio-screenshot',
   factory(require) {
     const { createElement: h, useState } = require('react');
+    const panel = 'dsh-ratio-screenshot';
+    const sidebarLabel = '📸 比例截图';
     const presets = ['3:4 小红书', '1:1 方形', '4:3 横版', '9:16 竖版', '16:9 横版'];
 
     function CaptureButton() {
@@ -47,6 +49,30 @@ window.__ModuleLoader__.load({
     return {
       inject: ['slots'],
       apply(ctx) {
+        ctx.inject(['layout'], (scope) => {
+          scope.slots.inject('sidebar.footer.action', () => scope.slots.register({
+            name: 'sidebar.footer.action',
+            id: panel,
+            order: 52,
+            label: () => sidebarLabel,
+            inject: () => ({}),
+          }, () => h('button', {
+            type: 'button',
+            onClick: () => scope.layout.selectPanel(panel),
+            style: { border: 0, background: 'transparent', color: 'inherit',
+              textAlign: 'left', padding: '8px 12px', cursor: 'pointer' },
+          }, sidebarLabel)));
+
+          scope.slots.inject('main', () => scope.slots.register({
+            name: 'main',
+            key: panel,
+            inject: () => ({}),
+          }, () => h('main', { style: { padding: 24 } },
+            h('h1', null, '比例截图'),
+            h('p', null, '选比例后拖动框选。PNG 保存到桌面并复制到剪贴板。'),
+            h(CaptureButton))));
+        });
+
         ctx.slots.inject('conversation.input.left', () => ctx.slots.register({
           name: 'conversation.input.left',
           id: 'dsh-ratio-screenshot',
