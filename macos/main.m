@@ -11,10 +11,16 @@
 @interface Selection : NSView
 @property CGFloat ratio;
 @property NSPoint start;
+@property NSPoint lastDragPoint;
 @property NSRect selected;
 @property NSRect selectionAtMouseDown;
 @property BOOL movingSelection;
+@property BOOL scrollingPage;
+@property(strong) NSPanel *selectionControls;
+@property(strong) NSButton *scrollButton;
+@property(strong) NSButton *captureButton;
 @property(copy) void (^finish)(NSRect);
+- (void)showSelectionControls;
 @end
 
 @implementation Selection
@@ -24,6 +30,8 @@
     if (!NSIsEmptyRect(self.selected)) [self addCursorRect:self.selected cursor:NSCursor.openHandCursor];
 }
 - (void)drawRect:(NSRect)dirty {
+    [NSColor.clearColor setFill];
+    NSRectFillUsingOperation(dirty, NSCompositingOperationCopy);
     NSBezierPath *shade = [NSBezierPath bezierPathWithRect:self.bounds];
     [shade appendBezierPathWithRect:self.selected];
     shade.windingRule = NSWindingRuleEvenOdd;
@@ -34,16 +42,103 @@
     NSRectFillUsingOperation(self.selected, NSCompositingOperationSourceOver);
     [NSColor.whiteColor setStroke];
     [NSBezierPath strokeRect:self.selected];
-    NSString *hint = NSIsEmptyRect(self.selected) ? @"按住拖动框选 · Esc 取消" :
-        @"拖动框内移动 · 双击框内或按 Enter 截图 · Esc 取消";
-    NSDictionary *style = @{NSFontAttributeName: [NSFont systemFontOfSize:16],
-                            NSForegroundColorAttributeName: NSColor.whiteColor};
-    CGFloat width = [hint sizeWithAttributes:style].width;
-    [hint drawAtPoint:NSMakePoint((NSWidth(self.bounds) - width) / 2, NSHeight(self.bounds) - 65)
-       withAttributes:style];
+
 }
+- (void)updateSelection:(NSRect)selection {
+    NSRect previous = self.selected;
+    if (NSEqualRects(previous, selection)) return;
+    self.selected = selection;
+    NSRect changed = NSUnionRect(previous, selection);
+    [self setNeedsDisplayInRect:NSInsetRect(changed, -2, -2)];
+
+}
+
+- (BOOL)hasSelection {
+    return NSWidth(self.selected) >= 12 && NSHeight(self.selected) >= 12;
+}
+
+- (void)showSelectionControls {
+    NSRect visible = self.window.screen.visibleFrame;
+    NSRect frame = NSMakeRect(NSMidX(visible) - 166, NSMaxY(visible) - 58, 332, 42);
+    NSPanel *panel = [[NSPanel alloc] initWithContentRect:frame
+        styleMask:NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel
+        backing:NSBackingStoreBuffered defer:NO];
+    panel.releasedWhenClosed = NO;
+    panel.level = self.window.level + 1;
+    panel.hidesOnDeactivate = NO;
+    panel.collectionBehavior = self.window.collectionBehavior;
+    panel.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
+    panel.backgroundColor = [NSColor colorWithWhite:0.14 alpha:1];
+
+    self.scrollButton = [NSButton buttonWithTitle:@"移动选区" target:self action:@selector(togglePageScrolling:)];
+    self.scrollButton.frame = NSMakeRect(8, 7, 112, 28);
+    self.scrollButton.enabled = NO;
+    self.captureButton = [NSButton buttonWithTitle:@"截图 (Enter)" target:self action:@selector(confirmSelection:)];
+    self.captureButton.frame = NSMakeRect(122, 7, 109, 28);
+    self.captureButton.enabled = NO;
+    NSButton *cancel = [NSButton buttonWithTitle:@"取消 (Esc)" target:self action:@selector(cancelSelection:)];
+    cancel.frame = NSMakeRect(233, 7, 91, 28);
+    [panel.contentView addSubview:self.scrollButton];
+    [panel.contentView addSubview:self.captureButton];
+    [panel.contentView addSubview:cancel];
+
+    self.selectionControls = panel;
+    [panel orderFrontRegardless];
+}
+
+- (void)placeControlsBySelection {
+    if (!self.hasSelection || !self.selectionControls) return;
+    NSRect bounds = self.window.screen.visibleFrame;
+    NSRect selected = [self.window convertRectToScreen:[self convertRect:self.selected toView:nil]];
+    NSRect controls = self.selectionControls.frame;
+    CGFloat margin = 8;
+    CGFloat left = NSMinX(bounds) + margin;
+    CGFloat right = NSMaxX(bounds) - NSWidth(controls) - margin;
+    CGFloat bottom = NSMinY(bounds) + margin;
+    CGFloat top = NSMaxY(bounds) - NSHeight(controls) - margin;
+    CGFloat x = MAX(left, MIN(NSMidX(selected) - NSWidth(controls) / 2, right));
+    CGFloat y = NSMinY(selected) - NSHeight(controls) - margin;
+    if (y < bottom) y = NSMaxY(selected) + margin;
+    y = MAX(bottom, MIN(y, top));
+    [self.selectionControls setFrameOrigin:NSMakePoint(x, y)];
+}
+
+- (void)setPageScrollingEnabled:(BOOL)enabled {
+    self.scrollingPage = enabled;
+    self.window.ignoresMouseEvents = enabled;
+    self.scrollButton.title = enabled ? @"移动选区" : @"滚动页面";
+    self.scrollButton.toolTip = enabled ? @"网页可直接滚动。点此可调整选区位置。" : @"点此恢复滚动网页。";
+}
+
+- (void)togglePageScrolling:(id)sender {
+    if (!self.hasSelection) return;
+    [self setPageScrollingEnabled:!self.scrollingPage];
+    if (!self.scrollingPage) {
+        [NSApp activateIgnoringOtherApps:YES];
+        [self.window makeKeyAndOrderFront:nil];
+        [self.window makeFirstResponder:self];
+    }
+}
+
+- (void)completeSelection:(NSRect)selection {
+    [self.selectionControls orderOut:nil];
+    self.selectionControls = nil;
+    void (^finish)(NSRect) = self.finish;
+    self.finish = nil;
+    if (finish) finish(selection);
+}
+
+- (void)confirmSelection:(id)sender {
+    if (self.hasSelection) [self completeSelection:self.selected];
+}
+
+- (void)cancelSelection:(id)sender {
+    [self completeSelection:NSZeroRect];
+}
+
 - (void)mouseDown:(NSEvent *)event {
     self.start = [self convertPoint:event.locationInWindow fromView:nil];
+    self.lastDragPoint = self.start;
     self.selectionAtMouseDown = self.selected;
     self.movingSelection = NSPointInRect(self.start, self.selected);
     [self.window makeFirstResponder:self];
@@ -52,11 +147,12 @@
     NSPoint start = self.start;
     NSPoint end = [self convertPoint:event.locationInWindow fromView:nil];
     if (self.movingSelection) {
-        NSRect moved = NSOffsetRect(self.selectionAtMouseDown, end.x - start.x, end.y - start.y);
+        NSPoint last = self.lastDragPoint;
+        self.lastDragPoint = end;
+        NSRect moved = NSOffsetRect(self.selected, end.x - last.x, end.y - last.y);
         moved.origin.x = MAX(NSMinX(self.bounds), MIN(moved.origin.x, NSMaxX(self.bounds) - NSWidth(moved)));
         moved.origin.y = MAX(NSMinY(self.bounds), MIN(moved.origin.y, NSMaxY(self.bounds) - NSHeight(moved)));
-        self.selected = moved;
-        self.needsDisplay = YES;
+        [self updateSelection:moved];
         return;
     }
     BOOL right = end.x >= start.x, up = end.y >= start.y;
@@ -65,32 +161,30 @@
     CGFloat requestedWidth = MAX(fabs(end.x - start.x), fabs(end.y - start.y) * self.ratio);
     CGFloat width = MIN(requestedWidth, MIN(maxWidth, maxHeight * self.ratio));
     CGFloat height = width / self.ratio;
-    self.selected = NSMakeRect(right ? start.x : start.x - width,
-                               up ? start.y : start.y - height, width, height);
-    self.needsDisplay = YES;
+    [self updateSelection:NSMakeRect(right ? start.x : start.x - width,
+                                    up ? start.y : start.y - height, width, height)];
 }
 - (void)mouseUp:(NSEvent *)event {
     if (self.movingSelection && event.clickCount == 2 &&
         fabs(event.locationInWindow.x - [self convertPoint:self.start toView:nil].x) < 3 &&
         fabs(event.locationInWindow.y - [self convertPoint:self.start toView:nil].y) < 3) {
-        self.finish(self.selected);
+        [self confirmSelection:nil];
         return;
     }
     [self mouseDragged:event];
     if (NSWidth(self.selected) < 12 || NSHeight(self.selected) < 12) {
-        self.selected = self.selectionAtMouseDown;
-        self.needsDisplay = YES;
+        [self updateSelection:self.selectionAtMouseDown];
     }
     self.movingSelection = NO;
     [self.window invalidateCursorRectsForView:self];
+    self.scrollButton.enabled = self.hasSelection;
+    self.captureButton.enabled = self.hasSelection;
+    [self placeControlsBySelection];
+    if (self.hasSelection) [self setPageScrollingEnabled:YES];
 }
 - (void)keyDown:(NSEvent *)event {
-    if (event.keyCode == 53) {
-        self.finish(NSZeroRect);
-    } else if ((event.keyCode == 36 || event.keyCode == 76) &&
-               NSWidth(self.selected) >= 12 && NSHeight(self.selected) >= 12) {
-        self.finish(self.selected);
-    }
+    if (event.keyCode == 53) [self cancelSelection:nil];
+    else if (event.keyCode == 36 || event.keyCode == 76) [self confirmSelection:nil];
 }
 @end
 
@@ -375,6 +469,7 @@ static OSStatus StartCapture(EventHandlerCallRef next, EventRef event, void *con
     [NSApp activateIgnoringOtherApps:YES];
     [window makeKeyAndOrderFront:nil];
     [window makeFirstResponder:view];
+    [view showSelectionControls];
     os_log_info(OS_LOG_DEFAULT, "Ratio Screenshot selection ready: %ld:%ld", (long)size.width, (long)size.height);
 }
 

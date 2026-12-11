@@ -69,7 +69,7 @@ window.__ModuleLoader__.load({
             inject: () => ({}),
           }, () => h('main', { style: { padding: 24 } },
             h('h1', null, '小红书比例截图'),
-            h('p', null, '选比例后框选，可拖动选区调整位置。双击框内或按 Enter 截图，PNG 保存到桌面并复制到剪贴板。'),
+            h('p', null, '框好后可直接滚动网页。要挪框，点「移动选区」。点「截图」或按 Enter 保存 PNG。'),
             h(CaptureButton))));
         });
 
