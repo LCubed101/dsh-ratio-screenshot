@@ -132,16 +132,26 @@ static const OutputSize sizes[] = {{1080,1440}, {1080,1080}, {1440,1080}, {1080,
         [self showError:@"截图失败。请在系统设置 → 隐私与安全性 → 屏幕与系统录音中检查截图权限。"];
         return;
     }
-    NSBitmapImageRep *bitmap = [[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL pixelsWide:size.width
-        pixelsHigh:size.height bitsPerSample:8 samplesPerPixel:4 hasAlpha:YES isPlanar:NO
-        colorSpaceName:NSDeviceRGBColorSpace bytesPerRow:0 bitsPerPixel:0];
-    NSGraphicsContext *context = [NSGraphicsContext graphicsContextWithBitmapImageRep:bitmap];
-    if (!context) { [self showError:@"无法创建输出图片。"]; return; }
-    [NSGraphicsContext saveGraphicsState];
-    NSGraphicsContext.currentContext = context;
-    context.imageInterpolation = NSImageInterpolationHigh;
-    [source drawInRect:NSMakeRect(0, 0, size.width, size.height)];
-    [NSGraphicsContext restoreGraphicsState];
+    // Convert the preset to its smallest integer ratio, then use as many
+    // captured pixels as possible while keeping the requested aspect ratio.
+    NSInteger divisor = size.width;
+    for (NSInteger remainder = size.height; remainder != 0;) {
+        NSInteger next = divisor % remainder;
+        divisor = remainder;
+        remainder = next;
+    }
+    NSInteger unitWidth = size.width / divisor;
+    NSInteger unitHeight = size.height / divisor;
+    NSInteger units = MIN(source.pixelsWide / unitWidth, source.pixelsHigh / unitHeight);
+    NSInteger width = units * unitWidth;
+    NSInteger height = units * unitHeight;
+    CGImageRef image = source.CGImage;
+    if (!image || units == 0) { [self showError:@"截图区域太小，请选大一点。"]; return; }
+    CGRect crop = CGRectMake((source.pixelsWide - width) / 2, (source.pixelsHigh - height) / 2, width, height);
+    CGImageRef cropped = CGImageCreateWithImageInRect(image, crop);
+    if (!cropped) { [self showError:@"无法裁切截图。"]; return; }
+    NSBitmapImageRep *bitmap = [[NSBitmapImageRep alloc] initWithCGImage:cropped];
+    CGImageRelease(cropped);
     NSData *data = [bitmap representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
     if (!data) { [self showError:@"无法编码 PNG。"]; return; }
     NSDateFormatter *formatter = [NSDateFormatter new];
@@ -155,6 +165,7 @@ static const OutputSize sizes[] = {{1080,1440}, {1080,1080}, {1440,1080}, {1080,
     }
     [NSPasteboard.generalPasteboard clearContents];
     [NSPasteboard.generalPasteboard setData:data forType:NSPasteboardTypePNG];
+
     puts(name.UTF8String);
     exit(0);
 }

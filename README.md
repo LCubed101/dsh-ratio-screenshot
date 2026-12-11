@@ -1,25 +1,26 @@
-# 比例截图 · macOS 菜单栏与 DeepSeek Harness
+# 小红书比例截图 · macOS 菜单栏与 DeepSeek Harness
 
 从 Mac 顶部菜单栏、全局快捷键或 DeepSeek Harness 打开同样的固定比例框选。松开鼠标即生成 PNG，保存到桌面并复制到剪贴板。按 Esc 取消。
 
-| 比例 | PNG 尺寸 |
-| --- | --- |
-| 3:4 小红书（默认） | 1080 × 1440 |
-| 1:1 | 1080 × 1080 |
-| 4:3 | 1440 × 1080 |
-| 9:16 | 1080 × 1920 |
-| 16:9 | 1920 × 1080 |
+支持 3:4 小红书（默认）、1:1、4:3、9:16 和 16:9。PNG 保留框选区域的原始像素，边缘仅裁去对齐比例所需的像素。需要更高像素尺寸时，可扩大框选区域，或先放大页面内容再截图。
 
 ## Mac 菜单栏
 
 需要 macOS 和 Xcode 命令行工具（`xcode-select --install`）。克隆仓库后，在仓库根目录运行：
 
 ```sh
+./macos/enable-local-signing.sh
 ./macos/build.sh
-open "$HOME/Applications/比例截图.app"
+open "$HOME/Applications/小红书比例截图.app"
 ```
 
-点顶部菜单栏的「截图」选择比例。应用运行时，在任意 App 按 **⌥⇧⌘4** 可直接进入 3:4 小红书截图。首次使用时按 macOS 提示授予屏幕录制权限。
+点顶部菜单栏的「小红书比例截图」选择比例。截图后，右下角默认显示 2 秒可拖拽缩略图，鼠标悬停会暂停关闭。应用运行时，在任意 App 按 **⌃4** 可直接进入 3:4 小红书截图。菜单栏「小红书比例截图 → 设置」可切换全局快捷键、声音与预览时长，即时生效。首次使用时按 macOS 提示授予屏幕录制权限。
+
+### 更新与录屏权限
+
+本机构建前运行一次 `./macos/enable-local-signing.sh`，创建仅供这个应用使用的签名身份。之后继续运行 `./macos/build.sh` 即可复用该身份。已安装临时签名版时，先将旧应用移到其他目录，再安装稳定签名版并授权录屏。这是一次签名身份迁移。
+
+使用 Apple 签名的发布环境可在构建时设置 `MACOS_SIGN_IDENTITY`。发布更新时保留同一个 Bundle ID 和签名身份。
 
 ## DeepSeek Harness 插件
 
@@ -37,6 +38,6 @@ github:LCubed101/dsh-ratio-screenshot
 dsh plugin --profile desktop add github:LCubed101/dsh-ratio-screenshot
 ```
 
-安装后重开 Harness，点击左侧底部的「📸 比例截图」或使用输入框旁的截图按钮。首次截图时，按系统提示给 Harness 屏幕录制权限。截图在本机生成，不会自动加到对话，也不会上传。
+安装后重开 Harness，点击左侧底部的「📸 小红书比例截图」或使用输入框旁的截图按钮。首次截图时，按系统提示给 Harness 屏幕录制权限。截图在本机生成，不会自动加到对话，也不会上传。
 
 插件参考了 [dsh-screenshot-macos](https://github.com/zhaoyanbo1/dsh-screenshot-macos) 的 Harness 插槽和宿主路由接入方式。

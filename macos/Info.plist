@@ -3,7 +3,8 @@
 <plist version="1.0"><dict>
 <key>CFBundleIdentifier</key><string>local.dwen.ratio-screenshot</string>
 <key>CFBundleExecutable</key><string>RatioScreenshot</string>
-<key>CFBundleName</key><string>比例截图</string>
+<key>CFBundleName</key><string>小红书比例截图</string>
+<key>CFBundleDisplayName</key><string>小红书比例截图</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>LSUIElement</key><true/>
 </dict></plist>
