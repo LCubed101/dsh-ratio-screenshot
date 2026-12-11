@@ -1,9 +1,59 @@
 #import <AppKit/AppKit.h>
+#import "ScrollCapture.h"
 
 @interface OverlayWindow : NSWindow
 @end
 @implementation OverlayWindow
 - (BOOL)canBecomeKeyWindow { return YES; }
+@end
+
+@interface RatioToolbarButton : NSButton
+@end
+
+@implementation RatioToolbarButton
+- (BOOL)acceptsFirstMouse:(NSEvent *)event { return YES; }
+@end
+
+@interface RatioMoveButton : RatioToolbarButton
+@property(copy) void (^moveSelection)(CGFloat, CGFloat);
+@property(copy) void (^endMove)(void);
+@end
+
+@implementation RatioMoveButton
+- (void)mouseDown:(NSEvent *)event {
+    if (!self.enabled) return;
+    NSWindow *window = self.window;
+    NSPoint initial = [window convertPointToScreen:event.locationInWindow];
+    NSPoint last = initial;
+    BOOL moved = NO;
+    [self highlight:YES];
+    while (YES) {
+        NSEvent *next = [window nextEventMatchingMask:NSEventMaskLeftMouseDragged | NSEventMaskLeftMouseUp
+            untilDate:NSDate.distantFuture inMode:NSEventTrackingRunLoopMode dequeue:YES];
+        if (!next) break;
+        NSPoint point = [window convertPointToScreen:next.locationInWindow];
+        if (!moved && hypot(point.x - initial.x, point.y - initial.y) >= 3) {
+            moved = YES;
+            [NSCursor.closedHandCursor push];
+        }
+        if (moved) {
+            if (self.moveSelection) self.moveSelection(point.x - last.x, point.y - last.y);
+            last = point;
+        }
+        if (next.type == NSEventTypeLeftMouseUp) {
+            [self highlight:NO];
+            if (!moved && NSPointInRect([self convertPoint:next.locationInWindow fromView:nil], self.bounds)) {
+                [self sendAction:self.action to:self.target];
+            }
+            break;
+        }
+    }
+    [self highlight:NO];
+    if (moved) {
+        [NSCursor pop];
+        if (self.endMove) self.endMove();
+    }
+}
 @end
 
 @interface Selection : NSView
@@ -14,7 +64,17 @@
 @property NSRect selectionAtMouseDown;
 @property BOOL movingSelection;
 @property BOOL scrollingPage;
+@property BOOL scrollingWithSpace;
+@property BOOL longScreenshot;
+@property(strong) RatioScrollCapture *longCapture;
+@property(strong) NSPanel *longPreviewPanel;
+@property(strong) NSImageView *longPreviewImage;
+@property NSInteger longPreviewHeight;
+@property NSRect recordingSelection;
+@property(strong) NSTextField *longPreviewTitle;
+@property(copy) void (^longFinish)(NSData *, NSString *);
 @property(strong) NSPanel *selectionControls;
+@property(strong) NSPanel *selectionGrip;
 @property(strong) NSButton *scrollButton;
 @property(strong) NSButton *captureButton;
 @property(copy) void (^finish)(NSRect);
@@ -23,6 +83,7 @@
 
 @implementation Selection
 - (BOOL)acceptsFirstResponder { return YES; }
+- (BOOL)acceptsFirstMouse:(NSEvent *)event { return YES; }
 - (void)resetCursorRects {
     [self addCursorRect:self.bounds cursor:NSCursor.crosshairCursor];
     if (!NSIsEmptyRect(self.selected)) [self addCursorRect:self.selected cursor:NSCursor.openHandCursor];
@@ -36,7 +97,7 @@
     [[NSColor colorWithWhite:0 alpha:0.48] setFill];
     [shade fill];
     // Borderless windows pass pointer events through fully transparent pixels.
-    [[NSColor colorWithWhite:0 alpha:0.02] setFill];
+    [[NSColor colorWithWhite:0 alpha:self.scrollingPage ? 0.02 : 0.12] setFill];
     NSRectFillUsingOperation(self.selected, NSCompositingOperationSourceOver);
     [NSColor.whiteColor setStroke];
     [NSBezierPath strokeRect:self.selected];
@@ -55,6 +116,18 @@
     return NSWidth(self.selected) >= 12 && NSHeight(self.selected) >= 12;
 }
 
+- (RatioMoveButton *)moveButtonWithTitle:(NSString *)title action:(SEL)action {
+    RatioMoveButton *move = [RatioMoveButton buttonWithTitle:title target:self action:action];
+    __weak Selection *view = self;
+    move.moveSelection = ^(CGFloat dx, CGFloat dy) { [view moveSelectionByX:dx y:dy]; };
+    move.endMove = ^{
+        [view placeControlsBySelection];
+        [view setPageScrollingEnabled:NO];
+        [view.window invalidateCursorRectsForView:view];
+    };
+    return move;
+}
+
 - (void)showSelectionControls {
     NSRect visible = self.window.screen.visibleFrame;
     NSRect frame = NSMakeRect(NSMidX(visible) - 166, NSMaxY(visible) - 58, 332, 42);
@@ -68,13 +141,19 @@
     panel.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
     panel.backgroundColor = [NSColor colorWithWhite:0.14 alpha:1];
 
-    self.scrollButton = [NSButton buttonWithTitle:@"移动选区" target:self action:@selector(togglePageScrolling:)];
+    if (self.longScreenshot) {
+        self.scrollButton = [RatioToolbarButton buttonWithTitle:@"移动选区" target:self action:@selector(togglePageScrolling:)];
+    } else {
+        self.scrollButton = [self moveButtonWithTitle:@"移动选区" action:@selector(togglePageScrolling:)];
+        self.scrollButton.toolTip = @"也可以抓住选区上边缘的拖动手柄。";
+    }
     self.scrollButton.frame = NSMakeRect(8, 7, 112, 28);
     self.scrollButton.enabled = NO;
-    self.captureButton = [NSButton buttonWithTitle:@"截图 (Enter)" target:self action:@selector(confirmSelection:)];
+    self.captureButton = [RatioToolbarButton buttonWithTitle:self.longScreenshot ? @"开始长截图" : @"截图 (Enter)"
+        target:self action:@selector(confirmSelection:)];
     self.captureButton.frame = NSMakeRect(122, 7, 109, 28);
     self.captureButton.enabled = NO;
-    NSButton *cancel = [NSButton buttonWithTitle:@"取消 (Esc)" target:self action:@selector(cancelSelection:)];
+    NSButton *cancel = [RatioToolbarButton buttonWithTitle:@"取消 (Esc)" target:self action:@selector(cancelSelection:)];
     cancel.frame = NSMakeRect(233, 7, 91, 28);
     [panel.contentView addSubview:self.scrollButton];
     [panel.contentView addSubview:self.captureButton];
@@ -99,26 +178,85 @@
     if (y < bottom) y = NSMaxY(selected) + margin;
     y = MAX(bottom, MIN(y, top));
     [self.selectionControls setFrameOrigin:NSMakePoint(x, y)];
+    if (!self.longScreenshot) [self placeGripOnSelection:selected visible:bounds];
+}
+
+- (void)placeGripOnSelection:(NSRect)selection visible:(NSRect)visible {
+    CGFloat width = 64, height = 22;
+    CGFloat x = MAX(NSMinX(visible), MIN(NSMidX(selection) - width / 2, NSMaxX(visible) - width));
+    CGFloat y = MAX(NSMinY(visible), MIN(NSMaxY(selection) - height, NSMaxY(visible) - height));
+    NSRect frame = NSMakeRect(x, y, width, height);
+    if (NSIntersectsRect(frame, self.selectionControls.frame)) {
+        frame.origin.y = MAX(NSMinY(visible), NSMinY(self.selectionControls.frame) - height - 4);
+    }
+
+    if (!self.selectionGrip) {
+        NSPanel *grip = [[NSPanel alloc] initWithContentRect:frame
+            styleMask:NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel
+            backing:NSBackingStoreBuffered defer:NO];
+        grip.releasedWhenClosed = NO;
+        grip.level = self.window.level + 1;
+        grip.collectionBehavior = self.window.collectionBehavior;
+        grip.hidesOnDeactivate = NO;
+        grip.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
+        grip.backgroundColor = [NSColor colorWithWhite:0.14 alpha:1];
+
+        RatioMoveButton *handle = [self moveButtonWithTitle:@"⠿" action:NULL];
+        handle.bordered = NO;
+        handle.font = [NSFont systemFontOfSize:17 weight:NSFontWeightSemibold];
+        handle.frame = NSMakeRect(0, 0, width, height);
+        handle.toolTip = @"按住拖动 3:4 或其他固定比例的选区";
+        [handle setAccessibilityLabel:@"拖动选区"];
+        grip.contentView = handle;
+        self.selectionGrip = grip;
+        [grip orderFrontRegardless];
+    } else {
+        [self.selectionGrip setFrameOrigin:frame.origin];
+    }
 }
 
 - (void)setPageScrollingEnabled:(BOOL)enabled {
     self.scrollingPage = enabled;
     self.window.ignoresMouseEvents = enabled;
+    [self setNeedsDisplayInRect:self.selected];
     self.scrollButton.title = enabled ? @"移动选区" : @"滚动页面";
-    self.scrollButton.toolTip = enabled ? @"网页可直接滚动。点此可调整选区位置。" : @"点此恢复滚动网页。";
+    self.scrollButton.toolTip = enabled ? @"点一下恢复拖框。" : @"按住空格滚动网页，松手恢复拖框。也可以点此切换。";
+}
+
+- (void)focusSelectionWindow {
+    [NSApp activateIgnoringOtherApps:YES];
+    [self.window makeKeyAndOrderFront:nil];
+    [self.window makeFirstResponder:self];
 }
 
 - (void)togglePageScrolling:(id)sender {
     if (!self.hasSelection) return;
-    [self setPageScrollingEnabled:!self.scrollingPage];
-    if (!self.scrollingPage) {
-        [NSApp activateIgnoringOtherApps:YES];
-        [self.window makeKeyAndOrderFront:nil];
-        [self.window makeFirstResponder:self];
+    if (self.longScreenshot) {
+        if (!self.longCapture) {
+            [self focusSelectionWindow];
+        } else if (self.scrollingPage) {
+            [self.longCapture pause];
+            [self setPageScrollingEnabled:NO];
+            self.scrollButton.title = @"继续拼接";
+            self.scrollButton.toolTip = @"拖动选区后点此继续长截图。";
+            self.longPreviewTitle.stringValue = @"已暂停，可拖动选区";
+            [self focusSelectionWindow];
+        } else {
+            [self resumeLongScreenshot];
+        }
+        return;
     }
+    self.scrollingWithSpace = NO;
+    [self setPageScrollingEnabled:!self.scrollingPage];
+    if (!self.scrollingPage) [self focusSelectionWindow];
 }
 
 - (void)completeSelection:(NSRect)selection {
+    [self.longCapture cancel];
+    self.longCapture = nil;
+    [self dismissLongPreview];
+    [self.selectionGrip orderOut:nil];
+    self.selectionGrip = nil;
     [self.selectionControls orderOut:nil];
     self.selectionControls = nil;
     void (^finish)(NSRect) = self.finish;
@@ -127,11 +265,174 @@
 }
 
 - (void)confirmSelection:(id)sender {
-    if (self.hasSelection) [self completeSelection:self.selected];
+    if (!self.hasSelection) return;
+    if (!self.longScreenshot) {
+        [self completeSelection:self.selected];
+        return;
+    }
+    if (@available(macOS 14.0, *)) {
+        if (self.longCapture) {
+            self.captureButton.enabled = NO;
+            self.scrollButton.enabled = NO;
+            [self.longCapture save];
+        } else {
+            [self beginLongScreenshot];
+        }
+    } else {
+        void (^finish)(NSData *, NSString *) = self.longFinish;
+        self.longFinish = nil;
+        [self.selectionControls orderOut:nil];
+        if (finish) finish(nil, @"长截图需要 macOS 14 或更新版本。");
+    }
+}
+
+- (NSRect)longPreviewFrameBeside:(NSRect)selection {
+    NSRect visible = self.window.screen.visibleFrame;
+    CGFloat width = 132, height = 262, margin = 8;
+    CGFloat x = NSMinX(selection) - width - margin;
+    if (x < NSMinX(visible) + margin) x = NSMaxX(selection) + margin;
+    x = MAX(NSMinX(visible) + margin, MIN(x, NSMaxX(visible) - width - margin));
+    CGFloat y = MAX(NSMinY(visible) + margin, MIN(NSMaxY(selection) - height, NSMaxY(visible) - height - margin));
+    return NSMakeRect(x, y, width, height);
+}
+
+
+- (void)showLongPreviewBeside:(NSRect)selection {
+    NSRect frame = [self longPreviewFrameBeside:selection];
+    CGFloat width = NSWidth(frame), height = NSHeight(frame);
+    NSPanel *panel = [[NSPanel alloc] initWithContentRect:frame
+        styleMask:NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel
+        backing:NSBackingStoreBuffered defer:NO];
+    panel.releasedWhenClosed = NO;
+    panel.level = self.window.level + 1;
+    panel.hidesOnDeactivate = NO;
+    panel.ignoresMouseEvents = YES;
+    panel.collectionBehavior = self.window.collectionBehavior;
+    panel.backgroundColor = [NSColor colorWithWhite:0.14 alpha:1];
+
+    NSTextField *title = [NSTextField labelWithString:@"长图预览"];
+    self.longPreviewTitle = title;
+    title.frame = NSMakeRect(8, height - 23, width - 16, 16);
+    title.textColor = NSColor.whiteColor;
+    title.font = [NSFont systemFontOfSize:11 weight:NSFontWeightMedium];
+    title.alignment = NSTextAlignmentCenter;
+    [panel.contentView addSubview:title];
+    self.longPreviewImage = [[NSImageView alloc] initWithFrame:NSMakeRect(8, 6, 116, 232)];
+    self.longPreviewImage.imageAlignment = NSImageAlignTop;
+    self.longPreviewImage.imageScaling = NSImageScaleProportionallyDown;
+    [panel.contentView addSubview:self.longPreviewImage];
+    self.longPreviewPanel = panel;
+    [panel orderFrontRegardless];
+}
+
+- (void)refreshLongPreview {
+    RatioScrollStitch *stitch = self.longCapture.stitch;
+    NSInteger height = stitch.maxBottom - stitch.minTop;
+    if (height <= 0 || height == self.longPreviewHeight) return;
+    self.longPreviewImage.image = stitch.preview;
+    self.longPreviewHeight = height;
+}
+
+- (void)dismissLongPreview {
+    [self.longPreviewPanel orderOut:nil];
+    self.longPreviewPanel = nil;
+    self.longPreviewImage = nil;
+    self.longPreviewTitle = nil;
+    self.longPreviewHeight = 0;
+}
+
+- (NSRect)selectionOnScreen {
+    return [self.window convertRectToScreen:[self convertRect:self.selected toView:nil]];
+}
+
+- (NSRect)captureRegionForSelection:(NSRect)selection {
+    NSRect frame = self.window.screen.frame;
+    return NSIntegralRect(NSMakeRect(NSMinX(selection) - NSMinX(frame),
+        NSMaxY(frame) - NSMaxY(selection), NSWidth(selection), NSHeight(selection)));
+}
+
+- (void)resumeLongScreenshot API_AVAILABLE(macos(14.0)) {
+    NSRect region = [self captureRegionForSelection:[self selectionOnScreen]];
+    NSRect oldRegion = self.longCapture.configuration.sourceRect;
+    BOOL changedColumn = NSMinX(region) != NSMinX(oldRegion) ||
+        NSWidth(region) != NSWidth(oldRegion) || NSHeight(region) != NSHeight(oldRegion);
+    if (changedColumn) {
+        RatioScrollStitch *stitch = self.longCapture.stitch;
+        if (stitch.maxBottom - stitch.minTop > stitch.height) {
+            NSAlert *alert = [NSAlert new];
+            alert.messageText = @"新选区与已有长图的宽度或横向位置不同";
+            alert.informativeText = @"可以返回原选区继续拼接，或先保存已有长图，再从新位置开始。";
+            [alert addButtonWithTitle:@"返回原选区"];
+            [alert addButtonWithTitle:@"继续调整"];
+            if ([alert runModal] != NSAlertFirstButtonReturn) return;
+            [self updateSelection:self.recordingSelection];
+            [self placeControlsBySelection];
+            region = oldRegion;
+        } else {
+            [self.longCapture cancel];
+            self.longCapture = nil;
+            [self dismissLongPreview];
+            [self beginLongScreenshot];
+            return;
+        }
+    }
+    self.recordingSelection = self.selected;
+    [self.longPreviewPanel setFrame:[self longPreviewFrameBeside:[self selectionOnScreen]] display:YES];
+    [self setPageScrollingEnabled:YES];
+    self.longPreviewTitle.stringValue = @"继续滚动";
+    [self.longCapture resumeWithRegion:region];
+}
+
+- (void)beginLongScreenshot API_AVAILABLE(macos(14.0)) {
+    NSScreen *screen = self.window.screen;
+    NSRect selected = [self selectionOnScreen];
+    NSRect region = [self captureRegionForSelection:selected];
+    self.recordingSelection = self.selected;
+    self.captureButton.enabled = NO;
+    self.captureButton.title = @"准备中…";
+    self.scrollButton.enabled = NO;
+    RatioScrollCapture *capture = [RatioScrollCapture new];
+    self.longCapture = capture;
+    [self showLongPreviewBeside:selected];
+    __weak Selection *weakView = self;
+    capture.status = ^(NSString *text, BOOL began) {
+        Selection *view = weakView;
+        if (!view) return;
+        if (began) {
+            [view setPageScrollingEnabled:YES];
+            view.captureButton.title = @"保存长图";
+            view.captureButton.enabled = YES;
+            view.scrollButton.enabled = YES;
+        }
+        view.longPreviewTitle.stringValue = text;
+        [view refreshLongPreview];
+    };
+    capture.finish = ^(NSData *png, NSString *error) {
+        Selection *view = weakView;
+        if (!view) return;
+        [view.selectionControls orderOut:nil];
+        view.selectionControls = nil;
+        [view dismissLongPreview];
+        view.longCapture = nil;
+        void (^finish)(NSData *, NSString *) = view.longFinish;
+        view.longFinish = nil;
+        if (finish) finish(png, error);
+    };
+    NSSet *overlays = [NSSet setWithArray:@[
+        @(self.window.windowNumber), @(self.selectionControls.windowNumber), @(self.longPreviewPanel.windowNumber)
+    ]];
+    [capture startOnScreen:screen region:region excludingWindows:overlays];
 }
 
 - (void)cancelSelection:(id)sender {
     [self completeSelection:NSZeroRect];
+}
+
+- (void)moveSelectionByX:(CGFloat)dx y:(CGFloat)dy {
+    NSRect moved = NSOffsetRect(self.selected, dx, dy);
+    moved.origin.x = MAX(NSMinX(self.bounds), MIN(moved.origin.x, NSMaxX(self.bounds) - NSWidth(moved)));
+    moved.origin.y = MAX(NSMinY(self.bounds), MIN(moved.origin.y, NSMaxY(self.bounds) - NSHeight(moved)));
+    [self updateSelection:moved];
 }
 
 - (void)mouseDown:(NSEvent *)event {
@@ -147,18 +448,20 @@
     if (self.movingSelection) {
         NSPoint last = self.lastDragPoint;
         self.lastDragPoint = end;
-        NSRect moved = NSOffsetRect(self.selected, end.x - last.x, end.y - last.y);
-        moved.origin.x = MAX(NSMinX(self.bounds), MIN(moved.origin.x, NSMaxX(self.bounds) - NSWidth(moved)));
-        moved.origin.y = MAX(NSMinY(self.bounds), MIN(moved.origin.y, NSMaxY(self.bounds) - NSHeight(moved)));
-        [self updateSelection:moved];
+        [self moveSelectionByX:end.x - last.x y:end.y - last.y];
         return;
     }
+    if (self.longCapture) return;
     BOOL right = end.x >= start.x, up = end.y >= start.y;
     CGFloat maxWidth = right ? NSMaxX(self.bounds) - start.x : start.x;
     CGFloat maxHeight = up ? NSMaxY(self.bounds) - start.y : start.y;
-    CGFloat requestedWidth = MAX(fabs(end.x - start.x), fabs(end.y - start.y) * self.ratio);
-    CGFloat width = MIN(requestedWidth, MIN(maxWidth, maxHeight * self.ratio));
-    CGFloat height = width / self.ratio;
+    CGFloat width = MIN(fabs(end.x - start.x), maxWidth);
+    CGFloat height = MIN(fabs(end.y - start.y), maxHeight);
+    if (!self.longScreenshot) {
+        CGFloat requestedWidth = MAX(width, height * self.ratio);
+        width = MIN(requestedWidth, MIN(maxWidth, maxHeight * self.ratio));
+        height = width / self.ratio;
+    }
     [self updateSelection:NSMakeRect(right ? start.x : start.x - width,
                                     up ? start.y : start.y - height, width, height)];
 }
@@ -178,16 +481,32 @@
     self.scrollButton.enabled = self.hasSelection;
     self.captureButton.enabled = self.hasSelection;
     [self placeControlsBySelection];
-    if (self.hasSelection) [self setPageScrollingEnabled:YES];
+    if (self.longPreviewPanel) {
+        [self.longPreviewPanel setFrame:[self longPreviewFrameBeside:[self selectionOnScreen]] display:YES];
+    }
+    if (self.hasSelection && !self.longScreenshot) [self setPageScrollingEnabled:NO];
 }
 - (void)keyDown:(NSEvent *)event {
     if (event.keyCode == 53) [self cancelSelection:nil];
     else if (event.keyCode == 36 || event.keyCode == 76) [self confirmSelection:nil];
+    else if (event.keyCode == 49 && !self.longScreenshot && self.hasSelection &&
+             !self.movingSelection && !self.scrollingPage && !event.isARepeat) {
+        self.scrollingWithSpace = YES;
+        [self setPageScrollingEnabled:YES];
+    }
 }
+
+- (void)keyUp:(NSEvent *)event {
+    if (event.keyCode == 49 && self.scrollingWithSpace) {
+        self.scrollingWithSpace = NO;
+        [self setPageScrollingEnabled:NO];
+    }
+}
+
 @end
 
 typedef struct { NSInteger width; NSInteger height; } OutputSize;
-static const OutputSize sizes[] = {{1080,1440}, {1080,1080}, {1440,1080}, {1080,1920}, {1920,1080}};
+static const OutputSize sizes[] = {{1080,1440}, {1080,1080}, {1440,1080}, {1080,1920}, {1920,1080}, {0,0}};
 
 @interface ScreenshotApp : NSObject <NSApplicationDelegate>
 @property NSInteger preset;
@@ -222,7 +541,8 @@ static const OutputSize sizes[] = {{1080,1440}, {1080,1080}, {1440,1080}, {1080,
     window.backgroundColor = NSColor.clearColor;
     window.hasShadow = NO;
     Selection *view = [[Selection alloc] initWithFrame:NSMakeRect(0, 0, frame.size.width, frame.size.height)];
-    view.ratio = (CGFloat)size.width / size.height;
+    view.longScreenshot = size.height == 0;
+    if (!view.longScreenshot) view.ratio = (CGFloat)size.width / size.height;
     __weak ScreenshotApp *weakSelf = self;
     view.finish = ^(NSRect selected) {
         ScreenshotApp *app = weakSelf;
@@ -238,6 +558,13 @@ static const OutputSize sizes[] = {{1080,1440}, {1080,1080}, {1440,1080}, {1080,
         });
     };
     window.contentView = view;
+    view.longFinish = ^(NSData *png, NSString *error) {
+        ScreenshotApp *app = weakSelf;
+        [app.overlay orderOut:nil];
+        app.overlay = nil;
+        if (png) [app savePNG:png];
+        else [app showError:error ?: @"无法保存长截图。"];
+    };
     self.overlay = window;
     [NSApp activateIgnoringOtherApps:YES];
     [window makeKeyAndOrderFront:nil];
@@ -285,6 +612,11 @@ static const OutputSize sizes[] = {{1080,1440}, {1080,1080}, {1440,1080}, {1080,
     CGImageRelease(cropped);
     NSData *data = [bitmap representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
     if (!data) { [self showError:@"无法编码 PNG。"]; return; }
+    [self savePNG:data];
+}
+
+- (void)savePNG:(NSData *)data {
+    NSError *error = nil;
     NSDateFormatter *formatter = [NSDateFormatter new];
     formatter.dateFormat = @"yyyy-MM-dd HH.mm.ss.SSS";
     NSString *name = [NSString stringWithFormat:@"截图 %@.png", [formatter stringFromDate:NSDate.date]];
@@ -308,7 +640,7 @@ static const OutputSize sizes[] = {{1080,1440}, {1080,1080}, {1440,1080}, {1080,
 @end
 
 int main(int argc, const char *argv[]) {
-    if (argc != 2 || strlen(argv[1]) != 1 || argv[1][0] < '0' || argv[1][0] > '4') return 2;
+    if (argc != 2 || strlen(argv[1]) != 1 || argv[1][0] < '0' || argv[1][0] > '5') return 2;
     @autoreleasepool {
         NSApplication *app = NSApplication.sharedApplication;
         ScreenshotApp *delegate = [ScreenshotApp new];

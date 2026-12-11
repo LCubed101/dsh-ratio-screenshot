@@ -26,7 +26,7 @@ export function apply(ctx) {
           res.end(JSON.stringify(payload));
         };
         const path = new URL(req.url, 'http://localhost').pathname;
-        const match = path.match(/^\/dsh-ratio-screenshot\/capture\/([0-4])$/);
+        const match = path.match(/^\/dsh-ratio-screenshot\/capture\/([0-5])$/);
         if (req.method !== 'POST' || !match) return send(404, {});
         if (req.headers['x-dsh-ratio-screenshot'] !== '1' ||
             req.headers['sec-fetch-site'] === 'cross-site') return send(403, {});
@@ -39,7 +39,7 @@ export function apply(ctx) {
           directory = await mkdtemp(join(tmpdir(), 'dsh-ratio-screenshot-'));
           const binary = join(directory, 'capture');
           try {
-            await run('/usr/bin/xcrun', ['clang', '-fobjc-arc', '-framework', 'AppKit',
+            await run('/usr/bin/xcrun', ['clang', '-fobjc-arc', '-framework', 'AppKit', '-framework', 'ScreenCaptureKit',
               source, '-o', binary], { timeout: 60_000 });
           } catch {
             return send(500, { message: '无法编译截图组件。请确认已安装 Xcode 命令行工具（xcode-select --install）。' });

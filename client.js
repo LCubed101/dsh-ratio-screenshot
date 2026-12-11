@@ -4,7 +4,7 @@ window.__ModuleLoader__.load({
     const { createElement: h, useState } = require('react');
     const panel = 'dsh-ratio-screenshot';
     const sidebarLabel = '📸 小红书比例截图';
-    const presets = ['3:4 小红书', '1:1 方形', '4:3 横版', '9:16 竖版', '16:9 横版'];
+    const presets = ['3:4 小红书', '1:1 方形', '4:3 横版', '9:16 竖版', '16:9 横版', '长截图'];
 
     function CaptureButton() {
       const [preset, setPreset] = useState('0');
@@ -13,7 +13,7 @@ window.__ModuleLoader__.load({
 
       async function capture() {
         setBusy(true);
-        setMessage('拖动框选，双击框内或按 Enter 截图，Esc 取消');
+        setMessage(preset === '5' ? '自由框选后点「开始长截图」' : '拖动框选，双击框内或按 Enter 截图，Esc 取消');
         try {
           const response = await fetch('/dsh-ratio-screenshot/capture/' + preset, {
             method: 'POST',
@@ -69,7 +69,7 @@ window.__ModuleLoader__.load({
             inject: () => ({}),
           }, () => h('main', { style: { padding: 24 } },
             h('h1', null, '小红书比例截图'),
-            h('p', null, '框好后可直接滚动网页。要挪框，点「移动选区」。点「截图」或按 Enter 保存 PNG。'),
+            h('p', null, '框好后可直接拖动框内。按住空格滚动网页，松开继续拖框。点「截图」或按 Enter 保存 PNG。'),
             h(CaptureButton))));
         });
 
