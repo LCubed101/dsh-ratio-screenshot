@@ -505,11 +505,10 @@
 
 @end
 
-typedef struct { NSInteger width; NSInteger height; } OutputSize;
-static const OutputSize sizes[] = {{1080,1440}, {1080,1080}, {1440,1080}, {1080,1920}, {1920,1080}, {0,0}};
+#import "OutputSize.h"
 
 @interface ScreenshotApp : NSObject <NSApplicationDelegate>
-@property NSInteger preset;
+@property OutputSize outputSize;
 - (void)selectPreset;
 @property(strong) NSWindow *overlay;
 @property BOOL busy;
@@ -530,7 +529,7 @@ static const OutputSize sizes[] = {{1080,1440}, {1080,1080}, {1440,1080}, {1080,
     if (!screen) { exit(2); }
     NSRect frame = screen.frame;
     CGFloat primaryTop = NSMaxY(NSScreen.screens.firstObject.frame);
-    OutputSize size = sizes[self.preset];
+    OutputSize size = self.outputSize;
     OverlayWindow *window = [[OverlayWindow alloc] initWithContentRect:frame
         styleMask:NSWindowStyleMaskBorderless backing:NSBackingStoreBuffered defer:NO];
     window.releasedWhenClosed = NO;
@@ -640,11 +639,18 @@ static const OutputSize sizes[] = {{1080,1440}, {1080,1080}, {1440,1080}, {1080,
 @end
 
 int main(int argc, const char *argv[]) {
-    if (argc != 2 || strlen(argv[1]) != 1 || argv[1][0] < '0' || argv[1][0] > '5') return 2;
+    OutputSize size;
+    if (argc == 2 && strlen(argv[1]) == 1 && argv[1][0] >= '0' && argv[1][0] < '0' + RatioCustomPreset) {
+        size = sizes[argv[1][0] - '0'];
+    } else if (argc != 3 || strcmp(argv[1], "custom") != 0 ||
+               !RatioParseCustom([NSString stringWithUTF8String:argv[2]], &size)) {
+        fprintf(stderr, "截图比例无效。\n");
+        return 2;
+    }
     @autoreleasepool {
         NSApplication *app = NSApplication.sharedApplication;
         ScreenshotApp *delegate = [ScreenshotApp new];
-        delegate.preset = argv[1][0] - '0';
+        delegate.outputSize = size;
         app.delegate = delegate;
         [app setActivationPolicy:NSApplicationActivationPolicyAccessory];
         [app run];

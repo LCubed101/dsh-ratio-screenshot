@@ -1,21 +1,72 @@
 window.__ModuleLoader__.load({
   id: 'dsh-ratio-screenshot',
   factory(require) {
-    const { createElement: h, useState } = require('react');
+    const { createElement: h, useEffect, useState } = require('react');
     const panel = 'dsh-ratio-screenshot';
     const sidebarLabel = '📸 小红书比例截图';
-    const presets = ['3:4 小红书', '1:1 方形', '4:3 横版', '9:16 竖版', '16:9 横版', '长截图'];
+    const presets = ['3:4 小红书', '1:1 方形', '4:3 横版', '9:16 竖版', '16:9 横版', '长截图', '自定义比例'];
+    const preferenceKey = 'dsh-ratio-screenshot:ratio';
+    const preferenceEvent = 'dsh-ratio-screenshot:ratio-change';
+
+    function normalizeRatio(text) {
+      const match = text.trim().match(/^(\d{1,4}):(\d{1,4})$/);
+      if (!match) return '';
+      const width = Number(match[1]), height = Number(match[2]);
+      return width >= 1 && width <= 1000 && height >= 1 && height <= 1000 ? width + ':' + height : '';
+    }
+
+    function readPreference() {
+      try {
+        const stored = JSON.parse(window.localStorage.getItem(preferenceKey) || '{}');
+        return {
+          preset: /^[0-6]$/.test(stored?.preset) ? String(stored.preset) : '0',
+          ratio: typeof stored?.ratio === 'string' ? normalizeRatio(stored.ratio) || '3:4' : '3:4',
+        };
+      } catch {
+        return { preset: '0', ratio: '3:4' };
+      }
+    }
+
+    function storePreference(value) {
+      try { window.localStorage.setItem(preferenceKey, JSON.stringify(value)); } catch {}
+      window.dispatchEvent(new CustomEvent(preferenceEvent, { detail: value }));
+    }
 
     function CaptureButton() {
-      const [preset, setPreset] = useState('0');
+      const [preference, setPreference] = useState(readPreference);
+      const [customRatio, setCustomRatio] = useState(() => readPreference().ratio);
+      const { preset } = preference;
+
+      useEffect(() => {
+        const synchronize = (event) => {
+          setPreference(event.detail);
+          setCustomRatio(event.detail.ratio);
+        };
+        window.addEventListener(preferenceEvent, synchronize);
+        return () => window.removeEventListener(preferenceEvent, synchronize);
+      }, []);
+
+      function choosePreset(event) {
+        storePreference({ ...preference, preset: event.target.value });
+      }
       const [busy, setBusy] = useState(false);
       const [message, setMessage] = useState('');
 
       async function capture() {
+        let selection = preset;
+        if (preset === '6') {
+          const ratio = normalizeRatio(customRatio);
+          if (!ratio) {
+            setMessage('请输入宽:高，例如 2:3。宽和高须为 1–1000 的整数。');
+            return;
+          }
+          storePreference({ preset, ratio });
+          selection = 'custom/' + ratio;
+        }
         setBusy(true);
         setMessage(preset === '5' ? '自由框选后点「开始长截图」' : '拖动框选，双击框内或按 Enter 截图，Esc 取消');
         try {
-          const response = await fetch('/dsh-ratio-screenshot/capture/' + preset, {
+          const response = await fetch('/dsh-ratio-screenshot/capture/' + selection, {
             method: 'POST',
             headers: { 'x-dsh-ratio-screenshot': '1' },
           });
@@ -34,8 +85,27 @@ window.__ModuleLoader__.load({
           'aria-label': '截图比例',
           disabled: busy,
           value: preset,
-          onChange: (event) => setPreset(event.target.value),
+          onChange: choosePreset,
         }, presets.map((label, index) => h('option', { key: label, value: String(index) }, label))),
+        preset === '6' && h('input', {
+          'aria-label': '自定义宽高比',
+          disabled: busy,
+          placeholder: '宽:高',
+          value: customRatio,
+          style: { width: 58 },
+          onChange: (event) => setCustomRatio(event.target.value),
+          onBlur: () => {
+            const ratio = normalizeRatio(customRatio);
+            if (ratio) storePreference({ preset, ratio });
+          },
+          onKeyDown: (event) => {
+            if (event.key === 'Enter') {
+              event.preventDefault();
+              event.stopPropagation();
+              capture();
+            }
+          },
+        }),
         h('button', { type: 'button', disabled: busy, onClick: capture }, busy ? '截图中…' : '截图'),
         message && h('span', {
           role: 'status',

@@ -557,12 +557,16 @@
 }
 @end
 
-typedef struct { NSInteger width; NSInteger height; } OutputSize;
-static const OutputSize sizes[] = {{1080,1440}, {1080,1080}, {1440,1080}, {1080,1920}, {1920,1080}, {0,0}};
+#import "../native/OutputSize.h"
 
 static NSString *const ShortcutPreference = @"captureShortcut";
 static NSString *const SoundPreference = @"captureSound";
 static NSString *const PreviewPreference = @"previewDuration";
+static NSString *const DefaultRatioPreference = @"defaultRatioPreset";
+static NSString *const CustomRatioPreference = @"customRatio";
+static NSString *const CustomKeyPreference = @"customKeyCode";
+static NSString *const CustomModifiersPreference = @"customKeyModifiers";
+static NSString *const CustomLabelPreference = @"customKeyLabel";
 
 typedef struct {
     UInt32 key;
@@ -578,6 +582,67 @@ static const Shortcut shortcuts[] = {
 };
 static const NSInteger previewDurations[] = {0, 2, 5, 10};
 
+static const NSInteger CustomShortcutIndex = sizeof(shortcuts) / sizeof(shortcuts[0]);
+
+static NSArray<NSString *> *RatioPresetNames(void) {
+    return @[@"3:4 小红书", @"1:1 方形", @"4:3 横版", @"9:16 竖版", @"16:9 横版", @"长截图"];
+}
+
+@interface ShortcutRecorder : NSView
+@property Shortcut recorded;
+@property(strong) NSTextField *label;
+@end
+
+@implementation ShortcutRecorder
+- (BOOL)acceptsFirstResponder { return YES; }
+
+- (void)mouseDown:(NSEvent *)event { [self.window makeFirstResponder:self]; }
+
+- (BOOL)recordEvent:(NSEvent *)event {
+    if (event.keyCode == kVK_Escape) return NO;
+    NSEventModifierFlags flags = event.modifierFlags;
+    UInt32 modifiers = 0;
+    NSMutableString *label = [NSMutableString string];
+    if (flags & NSEventModifierFlagControl) { modifiers |= controlKey; [label appendString:@"⌃"]; }
+    if (flags & NSEventModifierFlagOption) { modifiers |= optionKey; [label appendString:@"⌥"]; }
+    if (flags & NSEventModifierFlagShift) { modifiers |= shiftKey; [label appendString:@"⇧"]; }
+    if (flags & NSEventModifierFlagCommand) { modifiers |= cmdKey; [label appendString:@"⌘"]; }
+    if (!(modifiers & (controlKey | optionKey | cmdKey))) {
+        self.label.stringValue = @"请至少按住 Ctrl、Option 或 Command 之一";
+        return YES;
+    }
+
+    NSDictionary *keyNames = @{
+        @(kVK_ANSI_0): @"0", @(kVK_ANSI_1): @"1", @(kVK_ANSI_2): @"2", @(kVK_ANSI_3): @"3",
+        @(kVK_ANSI_4): @"4", @(kVK_ANSI_5): @"5", @(kVK_ANSI_6): @"6", @(kVK_ANSI_7): @"7",
+        @(kVK_ANSI_8): @"8", @(kVK_ANSI_9): @"9", @(kVK_Space): @"空格", @(kVK_Return): @"Enter",
+        @(kVK_Tab): @"Tab", @(kVK_LeftArrow): @"←", @(kVK_RightArrow): @"→", @(kVK_UpArrow): @"↑",
+        @(kVK_DownArrow): @"↓", @(kVK_Delete): @"Delete",
+        @(kVK_F1): @"F1", @(kVK_F2): @"F2", @(kVK_F3): @"F3", @(kVK_F4): @"F4",
+        @(kVK_F5): @"F5", @(kVK_F6): @"F6", @(kVK_F7): @"F7", @(kVK_F8): @"F8",
+        @(kVK_F9): @"F9", @(kVK_F10): @"F10", @(kVK_F11): @"F11", @(kVK_F12): @"F12",
+    };
+    NSString *key = keyNames[@(event.keyCode)] ?: event.charactersIgnoringModifiers.uppercaseString;
+    if (!key.length || [key rangeOfCharacterFromSet:NSCharacterSet.controlCharacterSet].location != NSNotFound) {
+        self.label.stringValue = @"这个按键无法用于截图快捷键";
+        return YES;
+    }
+    [label appendString:key];
+    self.label.stringValue = label;
+    self.recorded = (Shortcut){event.keyCode, modifiers, self.label.stringValue};
+    return YES;
+}
+
+- (void)keyDown:(NSEvent *)event {
+    if (![self recordEvent:event]) [super keyDown:event];
+}
+
+- (BOOL)performKeyEquivalent:(NSEvent *)event {
+    if (!(event.modifierFlags & (NSEventModifierFlagControl | NSEventModifierFlagOption | NSEventModifierFlagCommand))) return NO;
+    return [self recordEvent:event];
+}
+@end
+
 @interface ScreenshotApp : NSObject <NSApplicationDelegate>
 @property(strong) NSStatusItem *status;
 @property(strong) NSWindow *overlay;
@@ -589,8 +654,10 @@ static const NSInteger previewDurations[] = {0, 2, 5, 10};
 @property(strong) NSMenuItem *shortcutHint;
 @property(strong) NSMenu *shortcutMenu;
 @property(strong) NSMenu *durationMenu;
+@property(strong) NSMenu *ratioMenu;
 @property(strong) NSMenuItem *soundItem;
 - (void)startCaptureWithPreset:(NSInteger)preset;
+- (NSInteger)preferredRatio;
 @end
 
 static OSStatus StartCapture(EventHandlerCallRef next, EventRef event, void *context) {
@@ -602,7 +669,7 @@ static OSStatus StartCapture(EventHandlerCallRef next, EventRef event, void *con
     }
     ScreenshotApp *app = (__bridge ScreenshotApp *)context;
     os_log_info(OS_LOG_DEFAULT, "Ratio Screenshot global shortcut triggered");
-    [app startCaptureWithPreset:0];
+    [app startCaptureWithPreset:[app preferredRatio]];
     return noErr;
 }
 
@@ -610,13 +677,14 @@ static OSStatus StartCapture(EventHandlerCallRef next, EventRef event, void *con
 - (void)applicationDidFinishLaunching:(NSNotification *)note {
     [NSUserDefaults.standardUserDefaults registerDefaults:@{
         ShortcutPreference: @0, SoundPreference: @NO, PreviewPreference: @2,
+        DefaultRatioPreference: @0, CustomRatioPreference: @"3:4",
     }];
     self.status = [NSStatusBar.systemStatusBar statusItemWithLength:NSVariableStatusItemLength];
     self.status.button.title = @"小红书比例截图";
     NSMenu *menu = [NSMenu new];
     self.shortcutHint = [menu addItemWithTitle:@"全局快捷键" action:NULL keyEquivalent:@""];
     [menu addItem:NSMenuItem.separatorItem];
-    NSArray *titles = @[@"3:4 小红书", @"1:1 方形", @"4:3 横版", @"9:16 竖版", @"16:9 横版", @"长截图"];
+    NSArray *titles = RatioPresetNames();
     [titles enumerateObjectsUsingBlock:^(NSString *title, NSUInteger index, BOOL *stop) {
         NSMenuItem *item = [menu addItemWithTitle:title action:@selector(selectPreset:) keyEquivalent:@""];
         item.target = self;
@@ -652,6 +720,27 @@ static OSStatus StartCapture(EventHandlerCallRef next, EventRef event, void *con
         item.target = self;
         item.tag = index;
     }
+    [self.shortcutMenu addItem:NSMenuItem.separatorItem];
+    NSMenuItem *customShortcut = [self.shortcutMenu addItemWithTitle:@"录入自定义快捷键…"
+        action:@selector(configureCustomShortcut:) keyEquivalent:@""];
+    customShortcut.target = self;
+    customShortcut.tag = CustomShortcutIndex;
+
+    NSMenuItem *ratioItem = [menu addItemWithTitle:@"默认截图比例" action:NULL keyEquivalent:@""];
+    self.ratioMenu = [NSMenu new];
+    ratioItem.submenu = self.ratioMenu;
+    NSArray *presets = RatioPresetNames();
+    for (NSInteger index = 0; index < RatioCustomPreset - 1; index++) {
+        NSMenuItem *item = [self.ratioMenu addItemWithTitle:presets[index]
+            action:@selector(changeRatio:) keyEquivalent:@""];
+        item.target = self;
+        item.tag = index;
+    }
+    NSMenuItem *customRatio = [self.ratioMenu addItemWithTitle:@"输入自定义比例…"
+        action:@selector(configureCustomRatio:) keyEquivalent:@""];
+    customRatio.target = self;
+    customRatio.tag = RatioCustomPreset;
+
     self.soundItem = [menu addItemWithTitle:@"截图声音" action:@selector(toggleSound:) keyEquivalent:@""];
     self.soundItem.target = self;
     NSMenuItem *durationItem = [menu addItemWithTitle:@"预览停留时间" action:NULL keyEquivalent:@""];
@@ -670,11 +759,22 @@ static OSStatus StartCapture(EventHandlerCallRef next, EventRef event, void *con
 
 - (NSInteger)preferredShortcut {
     NSInteger shortcut = [NSUserDefaults.standardUserDefaults integerForKey:ShortcutPreference];
-    return shortcut >= 0 && shortcut < sizeof(shortcuts) / sizeof(shortcuts[0]) ? shortcut : 0;
+    return shortcut >= 0 && shortcut <= CustomShortcutIndex ? shortcut : 0;
+}
+
+- (Shortcut)shortcutAtIndex:(NSInteger)index {
+    if (index < CustomShortcutIndex) return shortcuts[index];
+    NSUserDefaults *settings = NSUserDefaults.standardUserDefaults;
+    NSString *label = [settings stringForKey:CustomLabelPreference] ?: @"自定义";
+    return (Shortcut){(UInt32)[settings integerForKey:CustomKeyPreference],
+        (UInt32)[settings integerForKey:CustomModifiersPreference], label};
 }
 
 - (OSStatus)registerShortcut:(NSInteger)index {
-    Shortcut shortcut = shortcuts[index];
+    return [self registerShortcutValue:[self shortcutAtIndex:index]];
+}
+
+- (OSStatus)registerShortcutValue:(Shortcut)shortcut {
     if (!shortcut.modifiers) return noErr;
     if (!self.hotKeyHandler) return eventInternalErr;
     EventHotKeyID identifier = {'Dwen', 1};
@@ -693,20 +793,28 @@ static OSStatus StartCapture(EventHandlerCallRef next, EventRef event, void *con
     NSUserDefaults *settings = NSUserDefaults.standardUserDefaults;
     NSInteger shortcut = [self preferredShortcut];
     for (NSMenuItem *item in self.shortcutMenu.itemArray) {
-        item.state = item.tag == shortcut ? NSControlStateValueOn : NSControlStateValueOff;
+        item.state = !item.isSeparatorItem && item.tag == shortcut ? NSControlStateValueOn : NSControlStateValueOff;
     }
     for (NSMenuItem *item in self.durationMenu.itemArray) {
         item.state = item.tag == [settings integerForKey:PreviewPreference] ? NSControlStateValueOn : NSControlStateValueOff;
     }
     self.soundItem.state = [settings boolForKey:SoundPreference] ? NSControlStateValueOn : NSControlStateValueOff;
-    self.shortcutHint.title = !shortcuts[shortcut].modifiers ? @"全局快捷键已关闭" :
-        self.captureHotKey ? [NSString stringWithFormat:@"全局快捷键 %@：3:4 小红书", shortcuts[shortcut].label]
+    NSInteger ratio = [self preferredRatio];
+    for (NSMenuItem *item in self.ratioMenu.itemArray) {
+        item.state = item.tag == ratio ? NSControlStateValueOn : NSControlStateValueOff;
+    }
+    Shortcut value = [self shortcutAtIndex:shortcut];
+    NSString *ratioLabel = ratio == RatioCustomPreset ? [settings stringForKey:CustomRatioPreference] : RatioPresetNames()[ratio];
+    self.shortcutHint.title = !value.modifiers ? @"全局快捷键已关闭" :
+        self.captureHotKey ? [NSString stringWithFormat:@"全局快捷键 %@：%@", value.label, ratioLabel]
                            : @"全局快捷键不可用";
 }
 
 - (void)changeShortcut:(NSMenuItem *)item {
-    if (item.tag == [self preferredShortcut] && self.captureHotKey) return;
-    if ([self registerShortcut:item.tag] != noErr) {
+    Shortcut current = [self shortcutAtIndex:[self preferredShortcut]];
+    Shortcut next = [self shortcutAtIndex:item.tag];
+    BOOL alreadyRegistered = self.captureHotKey && current.key == next.key && current.modifiers == next.modifiers;
+    if (!alreadyRegistered && [self registerShortcutValue:next] != noErr) {
         [self showError:@"该快捷键无法注册，可能已被其他应用使用。"];
         return;
     }
@@ -715,6 +823,79 @@ static OSStatus StartCapture(EventHandlerCallRef next, EventRef event, void *con
         self.captureHotKey = NULL;
     }
     [NSUserDefaults.standardUserDefaults setInteger:item.tag forKey:ShortcutPreference];
+    [self updateSettingsMenu];
+}
+
+- (void)configureCustomShortcut:(NSMenuItem *)item {
+    NSInteger previous = [self preferredShortcut];
+    if (self.captureHotKey) {
+        UnregisterEventHotKey(self.captureHotKey);
+        self.captureHotKey = NULL;
+    }
+    NSAlert *alert = [NSAlert new];
+    alert.messageText = @"录入截图快捷键";
+    alert.informativeText = @"按下要使用的组合键，再点保存。请包含 Ctrl、Option 或 Command。";
+    [alert addButtonWithTitle:@"保存"];
+    [alert addButtonWithTitle:@"取消"];
+    ShortcutRecorder *recorder = [[ShortcutRecorder alloc] initWithFrame:NSMakeRect(0, 0, 275, 30)];
+    recorder.label = [NSTextField labelWithString:@"按下组合键"];
+    recorder.label.frame = NSMakeRect(0, 4, 275, 21);
+    [recorder addSubview:recorder.label];
+    alert.accessoryView = recorder;
+    [alert layout];
+    [alert.window makeFirstResponder:recorder];
+    [NSApp activateIgnoringOtherApps:YES];
+    NSModalResponse response = [alert runModal];
+    Shortcut candidate = recorder.recorded;
+    if (response == NSAlertFirstButtonReturn && candidate.modifiers &&
+        [self registerShortcutValue:candidate] == noErr) {
+        NSUserDefaults *settings = NSUserDefaults.standardUserDefaults;
+        [settings setInteger:candidate.key forKey:CustomKeyPreference];
+        [settings setInteger:candidate.modifiers forKey:CustomModifiersPreference];
+        [settings setObject:candidate.label forKey:CustomLabelPreference];
+        [settings setInteger:CustomShortcutIndex forKey:ShortcutPreference];
+    } else {
+        [self registerShortcut:previous];
+        if (response == NSAlertFirstButtonReturn) {
+            [self showError:candidate.modifiers ? @"该快捷键无法注册，已保留原快捷键。"
+                                                : @"没有录入有效的组合键，已保留原快捷键。"];
+        }
+    }
+    [self updateSettingsMenu];
+}
+
+- (NSInteger)preferredRatio {
+    NSInteger value = [NSUserDefaults.standardUserDefaults integerForKey:DefaultRatioPreference];
+    return (value >= 0 && value < RatioCustomPreset - 1) || value == RatioCustomPreset ? value : 0;
+}
+
+- (void)changeRatio:(NSMenuItem *)item {
+    [NSUserDefaults.standardUserDefaults setInteger:item.tag forKey:DefaultRatioPreference];
+    [self updateSettingsMenu];
+}
+
+- (void)configureCustomRatio:(NSMenuItem *)item {
+    NSUserDefaults *settings = NSUserDefaults.standardUserDefaults;
+    NSAlert *alert = [NSAlert new];
+    alert.messageText = @"设置默认宽高比";
+    alert.informativeText = @"输入宽:高，例如 2:3。宽和高分别输入 1–1000 的整数。";
+    [alert addButtonWithTitle:@"保存"];
+    [alert addButtonWithTitle:@"取消"];
+    NSTextField *input = [[NSTextField alloc] initWithFrame:NSMakeRect(0, 0, 240, 24)];
+    input.stringValue = [settings stringForKey:CustomRatioPreference] ?: @"3:4";
+    alert.accessoryView = input;
+    [alert layout];
+    [alert.window setInitialFirstResponder:input];
+    [NSApp activateIgnoringOtherApps:YES];
+    if ([alert runModal] != NSAlertFirstButtonReturn) return;
+    OutputSize size;
+    if (!RatioParseCustom(input.stringValue, &size)) {
+        [self showError:@"宽高比无效，已保留原设置。"];
+        return;
+    }
+    [settings setObject:[NSString stringWithFormat:@"%ld:%ld", (long)size.width, (long)size.height]
+                 forKey:CustomRatioPreference];
+    [settings setInteger:RatioCustomPreset forKey:DefaultRatioPreference];
     [self updateSettingsMenu];
 }
 
@@ -757,7 +938,12 @@ static OSStatus StartCapture(EventHandlerCallRef next, EventRef event, void *con
     if (!screen) return;
     NSRect frame = screen.frame;
     CGFloat primaryTop = NSMaxY(NSScreen.screens.firstObject.frame);
-    OutputSize size = sizes[preset];
+    OutputSize size = sizes[0];
+    if (preset == RatioCustomPreset) {
+        RatioParseCustom([NSUserDefaults.standardUserDefaults stringForKey:CustomRatioPreference], &size);
+    } else {
+        size = sizes[preset];
+    }
     OverlayWindow *window = [[OverlayWindow alloc] initWithContentRect:frame
         styleMask:NSWindowStyleMaskBorderless backing:NSBackingStoreBuffered defer:NO];
     window.releasedWhenClosed = NO;

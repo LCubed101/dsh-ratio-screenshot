@@ -26,10 +26,14 @@ export function apply(ctx) {
           res.end(JSON.stringify(payload));
         };
         const path = new URL(req.url, 'http://localhost').pathname;
-        const match = path.match(/^\/dsh-ratio-screenshot\/capture\/([0-5])$/);
+        const match = path.match(/^\/dsh-ratio-screenshot\/capture\/(?:([0-5])|custom\/([1-9]\d{0,3}):([1-9]\d{0,3}))$/);
         if (req.method !== 'POST' || !match) return send(404, {});
         if (req.headers['x-dsh-ratio-screenshot'] !== '1' ||
             req.headers['sec-fetch-site'] === 'cross-site') return send(403, {});
+        if (!match[1] && (Number(match[2]) > 1000 || Number(match[3]) > 1000)) {
+          return send(400, { message: '宽高比请分别输入 1–1000 的整数。' });
+        }
+        const captureArgs = match[1] ? [match[1]] : ['custom', match[2] + ':' + match[3]];
         if (process.platform !== 'darwin') return send(400, { message: '此版本需要 macOS。' });
         if (capturing) return send(409, { message: '已有截图框打开。' });
 
@@ -44,7 +48,7 @@ export function apply(ctx) {
           } catch {
             return send(500, { message: '无法编译截图组件。请确认已安装 Xcode 命令行工具（xcode-select --install）。' });
           }
-          const result = await run(binary, [match[1]], { timeout: 300_000 });
+          const result = await run(binary, captureArgs, { timeout: 300_000 });
           return send(200, { filename: result.stdout.trim() });
         } catch (error) {
           if (error.code === 3) return send(200, { cancelled: true });
