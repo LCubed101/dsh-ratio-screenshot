@@ -1,0 +1,179 @@
+#import <AppKit/AppKit.h>
+
+@interface OverlayWindow : NSWindow
+@end
+@implementation OverlayWindow
+- (BOOL)canBecomeKeyWindow { return YES; }
+@end
+
+@interface Selection : NSView
+@property CGFloat ratio;
+@property NSPoint start;
+@property NSRect selected;
+@property(copy) void (^finish)(NSRect);
+@end
+
+@implementation Selection
+- (BOOL)acceptsFirstResponder { return YES; }
+- (void)resetCursorRects { [self addCursorRect:self.bounds cursor:NSCursor.crosshairCursor]; }
+- (void)drawRect:(NSRect)dirty {
+    NSBezierPath *shade = [NSBezierPath bezierPathWithRect:self.bounds];
+    [shade appendBezierPathWithRect:self.selected];
+    shade.windingRule = NSWindingRuleEvenOdd;
+    [[NSColor colorWithWhite:0 alpha:0.48] setFill];
+    [shade fill];
+    [NSColor.whiteColor setStroke];
+    [NSBezierPath strokeRect:self.selected];
+    NSString *hint = @"拖动框选 · 松开截图 · Esc 取消";
+    NSDictionary *style = @{NSFontAttributeName: [NSFont systemFontOfSize:16],
+                            NSForegroundColorAttributeName: NSColor.whiteColor};
+    CGFloat width = [hint sizeWithAttributes:style].width;
+    [hint drawAtPoint:NSMakePoint((NSWidth(self.bounds) - width) / 2, NSHeight(self.bounds) - 65)
+       withAttributes:style];
+}
+- (void)mouseDown:(NSEvent *)event {
+    self.start = [self convertPoint:event.locationInWindow fromView:nil];
+}
+- (void)mouseDragged:(NSEvent *)event {
+    NSPoint start = self.start;
+    NSPoint end = [self convertPoint:event.locationInWindow fromView:nil];
+    BOOL right = end.x >= start.x, up = end.y >= start.y;
+    CGFloat maxWidth = right ? NSMaxX(self.bounds) - start.x : start.x;
+    CGFloat maxHeight = up ? NSMaxY(self.bounds) - start.y : start.y;
+    CGFloat width = MIN(MIN(fabs(end.x - start.x), maxWidth),
+                        MIN(fabs(end.y - start.y), maxHeight) * self.ratio);
+    CGFloat height = width / self.ratio;
+    self.selected = NSMakeRect(right ? start.x : start.x - width,
+                               up ? start.y : start.y - height, width, height);
+    self.needsDisplay = YES;
+}
+- (void)mouseUp:(NSEvent *)event {
+    [self mouseDragged:event];
+    if (NSWidth(self.selected) >= 12 && NSHeight(self.selected) >= 12) self.finish(self.selected);
+}
+- (void)keyDown:(NSEvent *)event {
+    if (event.keyCode == 53) self.finish(NSZeroRect);
+}
+@end
+
+typedef struct { NSInteger width; NSInteger height; } OutputSize;
+static const OutputSize sizes[] = {{1080,1440}, {1080,1080}, {1440,1080}, {1080,1920}, {1920,1080}};
+
+@interface ScreenshotApp : NSObject <NSApplicationDelegate>
+@property NSInteger preset;
+- (void)selectPreset;
+@property(strong) NSWindow *overlay;
+@property BOOL busy;
+@end
+
+@implementation ScreenshotApp
+- (void)applicationDidFinishLaunching:(NSNotification *)note {
+    [self selectPreset];
+}
+
+- (void)selectPreset {
+    if (self.busy || self.overlay) return;
+    NSPoint pointer = NSEvent.mouseLocation;
+    NSScreen *screen = NSScreen.screens.firstObject;
+    for (NSScreen *candidate in NSScreen.screens) {
+        if (NSPointInRect(pointer, candidate.frame)) { screen = candidate; break; }
+    }
+    if (!screen) { exit(2); }
+    NSRect frame = screen.frame;
+    CGFloat primaryTop = NSMaxY(NSScreen.screens.firstObject.frame);
+    OutputSize size = sizes[self.preset];
+    OverlayWindow *window = [[OverlayWindow alloc] initWithContentRect:frame
+        styleMask:NSWindowStyleMaskBorderless backing:NSBackingStoreBuffered defer:NO];
+    window.releasedWhenClosed = NO;
+    window.level = NSScreenSaverWindowLevel;
+    window.collectionBehavior = NSWindowCollectionBehaviorCanJoinAllSpaces |
+                                NSWindowCollectionBehaviorFullScreenAuxiliary;
+    window.opaque = NO;
+    window.backgroundColor = NSColor.clearColor;
+    window.hasShadow = NO;
+    Selection *view = [[Selection alloc] initWithFrame:NSMakeRect(0, 0, frame.size.width, frame.size.height)];
+    view.ratio = (CGFloat)size.width / size.height;
+    __weak ScreenshotApp *weakSelf = self;
+    view.finish = ^(NSRect selected) {
+        ScreenshotApp *app = weakSelf;
+        [app.overlay orderOut:nil];
+        app.overlay = nil;
+        if (NSIsEmptyRect(selected)) { exit(3); }
+        NSRect region = NSIntegralRect(NSMakeRect(NSMinX(frame) + NSMinX(selected),
+            primaryTop - NSMinY(frame) - NSMaxY(selected), NSWidth(selected), NSHeight(selected)));
+        app.busy = YES;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 200 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+            [app captureRegion:region outputSize:size];
+            app.busy = NO;
+        });
+    };
+    window.contentView = view;
+    self.overlay = window;
+    [NSApp activateIgnoringOtherApps:YES];
+    [window makeKeyAndOrderFront:nil];
+    [window makeFirstResponder:view];
+}
+
+- (void)captureRegion:(NSRect)region outputSize:(OutputSize)size {
+    NSURL *temp = [[NSURL fileURLWithPath:NSTemporaryDirectory() isDirectory:YES]
+        URLByAppendingPathComponent:[NSUUID.UUID.UUIDString stringByAppendingString:@".png"]];
+    NSString *coords = [NSString stringWithFormat:@"%.0f,%.0f,%.0f,%.0f",
+        region.origin.x, region.origin.y, region.size.width, region.size.height];
+    NSTask *task = [NSTask new];
+    task.executableURL = [NSURL fileURLWithPath:@"/usr/sbin/screencapture"];
+    task.arguments = @[@"-x", @"-R", coords, temp.path];
+    NSError *error;
+    if (![task launchAndReturnError:&error]) { [self showError:error.localizedDescription]; return; }
+    [task waitUntilExit];
+    NSData *raw = [NSData dataWithContentsOfURL:temp];
+    [NSFileManager.defaultManager removeItemAtURL:temp error:NULL];
+    NSBitmapImageRep *source = raw ? [[NSBitmapImageRep alloc] initWithData:raw] : nil;
+    if (task.terminationStatus || !source) {
+        [self showError:@"截图失败。请在系统设置 → 隐私与安全性 → 屏幕与系统录音中检查截图权限。"];
+        return;
+    }
+    NSBitmapImageRep *bitmap = [[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL pixelsWide:size.width
+        pixelsHigh:size.height bitsPerSample:8 samplesPerPixel:4 hasAlpha:YES isPlanar:NO
+        colorSpaceName:NSDeviceRGBColorSpace bytesPerRow:0 bitsPerPixel:0];
+    NSGraphicsContext *context = [NSGraphicsContext graphicsContextWithBitmapImageRep:bitmap];
+    if (!context) { [self showError:@"无法创建输出图片。"]; return; }
+    [NSGraphicsContext saveGraphicsState];
+    NSGraphicsContext.currentContext = context;
+    context.imageInterpolation = NSImageInterpolationHigh;
+    [source drawInRect:NSMakeRect(0, 0, size.width, size.height)];
+    [NSGraphicsContext restoreGraphicsState];
+    NSData *data = [bitmap representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
+    if (!data) { [self showError:@"无法编码 PNG。"]; return; }
+    NSDateFormatter *formatter = [NSDateFormatter new];
+    formatter.dateFormat = @"yyyy-MM-dd HH.mm.ss.SSS";
+    NSString *name = [NSString stringWithFormat:@"截图 %@.png", [formatter stringFromDate:NSDate.date]];
+    NSURL *desktop = [NSFileManager.defaultManager URLForDirectory:NSDesktopDirectory inDomain:NSUserDomainMask
+                                                  appropriateForURL:nil create:NO error:&error];
+    if (!desktop || ![data writeToURL:[desktop URLByAppendingPathComponent:name] options:NSDataWritingAtomic error:&error]) {
+        [self showError:error.localizedDescription];
+        return;
+    }
+    [NSPasteboard.generalPasteboard clearContents];
+    [NSPasteboard.generalPasteboard setData:data forType:NSPasteboardTypePNG];
+    puts(name.UTF8String);
+    exit(0);
+}
+
+- (void)showError:(NSString *)message {
+    fprintf(stderr, "%s\n", message.UTF8String);
+    exit(2);
+}
+@end
+
+int main(int argc, const char *argv[]) {
+    if (argc != 2 || strlen(argv[1]) != 1 || argv[1][0] < '0' || argv[1][0] > '4') return 2;
+    @autoreleasepool {
+        NSApplication *app = NSApplication.sharedApplication;
+        ScreenshotApp *delegate = [ScreenshotApp new];
+        delegate.preset = argv[1][0] - '0';
+        app.delegate = delegate;
+        [app setActivationPolicy:NSApplicationActivationPolicyAccessory];
+        [app run];
+    }
+    return 0;
+}

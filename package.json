@@ -1,0 +1,23 @@
+{
+  "name": "dsh-ratio-screenshot",
+  "version": "0.1.0",
+  "description": "Fixed-ratio desktop screenshots for DeepSeek Harness on macOS",
+  "type": "module",
+  "main": "./index.js",
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./package.json": "./package.json"
+  },
+  "license": "MIT",
+  "repository": "github:LCubed101/dsh-ratio-screenshot",
+  "files": ["index.js", "client.js", "cordis.patch.yml", "native/capture.m"],
+  "engines": { "dsh": ">=0.2.2-rc.3" },
+  "dsh": {
+    "bundle": { "patch": "./cordis.patch.yml", "platforms": ["darwin"] },
+    "client": {
+      "platform": "web",
+      "inject": ["@deepseek-ai/dsh-client-ui-conversation"]
+    }
+  }
+}

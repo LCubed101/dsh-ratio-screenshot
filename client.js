@@ -1,0 +1,59 @@
+window.__ModuleLoader__.load({
+  id: 'dsh-ratio-screenshot',
+  factory(require) {
+    const { createElement: h, useState } = require('react');
+    const presets = ['3:4 小红书', '1:1 方形', '4:3 横版', '9:16 竖版', '16:9 横版'];
+
+    function CaptureButton() {
+      const [preset, setPreset] = useState('0');
+      const [busy, setBusy] = useState(false);
+      const [message, setMessage] = useState('');
+
+      async function capture() {
+        setBusy(true);
+        setMessage('拖动框选，Esc 取消');
+        try {
+          const response = await fetch('/dsh-ratio-screenshot/capture/' + preset, {
+            method: 'POST',
+            headers: { 'x-dsh-ratio-screenshot': '1' },
+          });
+          const result = await response.json();
+          if (!response.ok) throw new Error(result.message || '截图失败');
+          setMessage(result.cancelled ? '' : '已保存到桌面并复制：' + result.filename);
+        } catch (error) {
+          setMessage(error.message);
+        } finally {
+          setBusy(false);
+        }
+      }
+
+      return h('div', { style: { display: 'inline-flex', alignItems: 'center', gap: 6, position: 'relative' } },
+        h('select', {
+          'aria-label': '截图比例',
+          disabled: busy,
+          value: preset,
+          onChange: (event) => setPreset(event.target.value),
+        }, presets.map((label, index) => h('option', { key: label, value: String(index) }, label))),
+        h('button', { type: 'button', disabled: busy, onClick: capture }, busy ? '截图中…' : '截图'),
+        message && h('span', {
+          role: 'status',
+          onClick: () => setMessage(''),
+          style: { position: 'absolute', bottom: '100%', left: 0, minWidth: 215, pointerEvents: 'auto',
+            zIndex: 20, background: 'Canvas', color: 'CanvasText', border: '1px solid GrayText',
+            borderRadius: 6, padding: 6, fontSize: 12 },
+        }, message));
+    }
+
+    return {
+      inject: ['slots'],
+      apply(ctx) {
+        ctx.slots.inject('conversation.input.left', () => ctx.slots.register({
+          name: 'conversation.input.left',
+          id: 'dsh-ratio-screenshot',
+          order: 21,
+          label: () => '比例截图',
+        }, () => h(CaptureButton)));
+      },
+    };
+  },
+});
