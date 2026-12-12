@@ -171,7 +171,7 @@ window.__ModuleLoader__.load({
         setBusy(true);
         const tips = {
           '5': '自由框选后点「开始长截图」，上下滚动可实时拼接。',
-          '7': '任意框选，松手后拖四角调整大小，拖框内移动。按 Enter 保存。',
+          '7': '任意框选，松手后拖四角调整大小，拖框内移动。框上方可切换比例，按 Enter 保存。',
         };
         setMessage(tips[preset] || '拖动框选后按 Enter 截图。点「固定框调窗口」可让框留在原位，继续滚动页面。');
         try {
@@ -299,7 +299,7 @@ window.__ModuleLoader__.load({
             h('section', { className: 'ratio-card' },
               h('div', null,
                 h('h1', null, '小红书比例截图'),
-                h('p', null, '框出一张 3:4 图文需要的画面，或自由框选，把整段滚动内容拼成长图。'),
+                h('p', null, '选区上方可切换 3:4、1:1 或自由比例。想保留整段滚动内容时，可用长截图拼成一张。'),
                 h(CaptureButton)),
               h('div', { className: 'ratio-figure', role: 'img', 'aria-label': '固定的 3:4 截图选区' },
                 h('div', { className: 'ratio-window' }, '3:4'))),

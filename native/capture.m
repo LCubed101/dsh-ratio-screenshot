@@ -1,4 +1,5 @@
 #import <AppKit/AppKit.h>
+#import "OutputSize.h"
 #import "ScrollCapture.h"
 
 @interface OverlayWindow : NSWindow
@@ -11,6 +12,13 @@
 @end
 
 @implementation RatioToolbarButton
+- (BOOL)acceptsFirstMouse:(NSEvent *)event { return YES; }
+@end
+
+@interface RatioPresetButton : NSPopUpButton
+@end
+
+@implementation RatioPresetButton
 - (BOOL)acceptsFirstMouse:(NSEvent *)event { return YES; }
 @end
 
@@ -70,7 +78,8 @@
 @property BOOL longScreenshot;
 @property BOOL freeRatio;
 @property NSInteger resizeCorner;
-@property(strong) NSButton *fitButton;
+@property OutputSize selectedOutputSize;
+@property(strong) NSPopUpButton *ratioButton;
 @property(strong) RatioScrollCapture *longCapture;
 @property(strong) NSPanel *longPreviewPanel;
 @property(strong) NSImageView *longPreviewImage;
@@ -82,7 +91,7 @@
 @property(strong) NSPanel *selectionGrip;
 @property(strong) NSButton *scrollButton;
 @property(strong) NSButton *captureButton;
-@property(copy) void (^finish)(NSRect);
+@property(copy) void (^finish)(NSRect, OutputSize);
 - (void)showSelectionControls;
 @end
 
@@ -246,9 +255,9 @@
 }
 
 - (void)placeGripOnSelection:(NSRect)selection visible:(NSRect)visible {
-    CGFloat width = 64, height = 22;
+    CGFloat width = 164, height = 32;
     CGFloat x = MAX(NSMinX(visible), MIN(NSMidX(selection) - width / 2, NSMaxX(visible) - width));
-    CGFloat y = MAX(NSMinY(visible), MIN(NSMaxY(selection) - height, NSMaxY(visible) - height));
+    CGFloat y = MAX(NSMinY(visible), MIN(NSMaxY(selection) + 6, NSMaxY(visible) - height));
     NSRect frame = NSMakeRect(x, y, width, height);
     if (NSIntersectsRect(frame, self.selectionControls.frame)) {
         frame.origin.y = MAX(NSMinY(visible), NSMinY(self.selectionControls.frame) - height - 4);
@@ -268,15 +277,85 @@
         RatioMoveButton *handle = [self moveButtonWithTitle:@"⠿" action:NULL];
         handle.bordered = NO;
         handle.font = [NSFont systemFontOfSize:17 weight:NSFontWeightSemibold];
-        handle.frame = NSMakeRect(0, 0, width, height);
-        handle.toolTip = @"按住拖动 3:4 或其他固定比例的选区";
+        handle.frame = NSMakeRect(1, 0, 30, height);
+        handle.toolTip = @"拖动整个选区";
         [handle setAccessibilityLabel:@"拖动选区"];
-        grip.contentView = handle;
+        [grip.contentView addSubview:handle];
+
+        NSTextField *label = [NSTextField labelWithString:@"比例"];
+        label.font = [NSFont systemFontOfSize:13 weight:NSFontWeightMedium];
+        label.frame = NSMakeRect(36, 7, 30, 18);
+        [grip.contentView addSubview:label];
+
+        self.ratioButton = [[RatioPresetButton alloc] initWithFrame:NSMakeRect(68, 3, 92, 26) pullsDown:NO];
+        self.ratioButton.target = self;
+        self.ratioButton.action = @selector(changeSelectionRatio:);
+        [self.ratioButton setAccessibilityLabel:@"调整当前选区比例"];
+        self.ratioButton.toolTip = @"切换当前选区的比例，尽量保留选区中心和面积。";
+        NSArray<NSString *> *titles = @[@"3:4", @"1:1", @"4:3", @"9:16", @"16:9", @"自由比例"];
+        [titles enumerateObjectsUsingBlock:^(NSString *title, NSUInteger index, BOOL *stop) {
+            [self.ratioButton addItemWithTitle:title];
+            self.ratioButton.lastItem.tag = index < titles.count - 1 ? (NSInteger)index : RatioFreePreset;
+        }];
+
+        OutputSize current = self.selectedOutputSize;
+        NSInteger initial = RatioFreePreset;
+        if (!self.freeRatio) {
+            initial = RatioCustomPreset;
+            for (NSInteger index = 0; index < RatioCustomPreset - 1; index++) {
+                if (current.width * sizes[index].height == current.height * sizes[index].width) {
+                    initial = index;
+                    break;
+                }
+            }
+            if (initial == RatioCustomPreset) {
+                NSString *title = [NSString stringWithFormat:@"%ld:%ld", (long)current.width, (long)current.height];
+                [self.ratioButton addItemWithTitle:title];
+                self.ratioButton.lastItem.tag = RatioCustomPreset;
+                self.ratioButton.lastItem.representedObject = @[@(current.width), @(current.height)];
+            }
+        }
+        [self.ratioButton selectItemWithTag:initial];
+        [grip.contentView addSubview:self.ratioButton];
         self.selectionGrip = grip;
         [grip orderFrontRegardless];
     } else {
         [self.selectionGrip setFrameOrigin:frame.origin];
     }
+}
+
+- (void)changeSelectionRatio:(NSPopUpButton *)sender {
+    NSMenuItem *item = sender.selectedItem;
+    if (!item || !self.hasSelection) return;
+    NSInteger preset = item.tag;
+    self.freeRatio = preset == RatioFreePreset;
+    OutputSize size = RatioFreeSize;
+    if (preset == RatioCustomPreset) {
+        NSArray<NSNumber *> *values = item.representedObject;
+        size = (OutputSize){values[0].integerValue, values[1].integerValue};
+    } else if (!self.freeRatio) {
+        size = sizes[preset];
+    }
+    self.selectedOutputSize = size;
+    if (!self.freeRatio) {
+        self.ratio = (CGFloat)size.width / size.height;
+        NSRect previous = self.selected;
+        NSRect bounds = self.bounds;
+        CGFloat idealWidth = sqrt(NSWidth(previous) * NSHeight(previous) * self.ratio);
+        CGFloat maximumWidth = MIN(NSWidth(bounds), NSHeight(bounds) * self.ratio);
+        CGFloat minimumWidth = MAX(12, 12 * self.ratio);
+        CGFloat width = MIN(maximumWidth, MAX(minimumWidth, idealWidth));
+        CGFloat height = width / self.ratio;
+        CGFloat x = MAX(NSMinX(bounds), MIN(NSMidX(previous) - width / 2, NSMaxX(bounds) - width));
+        CGFloat y = MAX(NSMinY(bounds), MIN(NSMidY(previous) - height / 2, NSMaxY(bounds) - height));
+        [self updateSelection:NSMakeRect(x, y, width, height)];
+    }
+    self.needsDisplay = YES;
+    [self.window invalidateCursorRectsForView:self];
+    self.scrollButton.enabled = self.hasSelection;
+    self.captureButton.enabled = self.hasSelection;
+    [self placeControlsBySelection];
+    [self focusSelectionWindow];
 }
 
 - (void)setPageScrollingEnabled:(BOOL)enabled {
@@ -333,11 +412,12 @@
     [self dismissLongPreview];
     [self.selectionGrip orderOut:nil];
     self.selectionGrip = nil;
+    self.ratioButton = nil;
     [self.selectionControls orderOut:nil];
     self.selectionControls = nil;
-    void (^finish)(NSRect) = self.finish;
+    void (^finish)(NSRect, OutputSize) = self.finish;
     self.finish = nil;
-    if (finish) finish(selection);
+    if (finish) finish(selection, self.selectedOutputSize);
 }
 
 - (void)confirmSelection:(id)sender {
@@ -587,7 +667,6 @@
 
 @end
 
-#import "OutputSize.h"
 #import "RecentCapture.h"
 
 @interface ScreenshotApp : NSObject <NSApplicationDelegate>
@@ -623,12 +702,13 @@
     window.backgroundColor = NSColor.clearColor;
     window.hasShadow = NO;
     Selection *view = [[Selection alloc] initWithFrame:NSMakeRect(0, 0, frame.size.width, frame.size.height)];
+    view.selectedOutputSize = size;
     view.longScreenshot = size.height == 0;
     view.freeRatio = size.height < 0;
     view.resizeCorner = -1;
     if (!view.longScreenshot && !view.freeRatio) view.ratio = (CGFloat)size.width / size.height;
     __weak ScreenshotApp *weakSelf = self;
-    view.finish = ^(NSRect selected) {
+    view.finish = ^(NSRect selected, OutputSize outputSize) {
         ScreenshotApp *app = weakSelf;
         [app.overlay orderOut:nil];
         app.overlay = nil;
@@ -637,7 +717,7 @@
             primaryTop - NSMinY(frame) - NSMaxY(selected), NSWidth(selected), NSHeight(selected)));
         app.busy = YES;
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 200 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
-            [app captureRegion:region outputSize:size];
+            [app captureRegion:region outputSize:outputSize];
             app.busy = NO;
         });
     };
