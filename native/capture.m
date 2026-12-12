@@ -1,4 +1,5 @@
 #import <AppKit/AppKit.h>
+#import "CapturePreview.h"
 #import "OutputSize.h"
 #import "ScrollCapture.h"
 
@@ -688,6 +689,8 @@
 
 @interface ScreenshotApp : NSObject <NSApplicationDelegate>
 @property OutputSize outputSize;
+@property(strong) NSPanel *savedPreview;
+@property(strong) NSTimer *previewTimer;
 - (void)selectPreset;
 @property(strong) NSWindow *overlay;
 @property BOOL busy;
@@ -804,7 +807,8 @@
     NSString *name = [NSString stringWithFormat:@"截图 %@.png", [formatter stringFromDate:NSDate.date]];
     NSURL *desktop = [NSFileManager.defaultManager URLForDirectory:NSDesktopDirectory inDomain:NSUserDomainMask
                                                   appropriateForURL:nil create:NO error:&error];
-    if (!desktop || ![data writeToURL:[desktop URLByAppendingPathComponent:name] options:NSDataWritingAtomic error:&error]) {
+    NSURL *file = [desktop URLByAppendingPathComponent:name];
+    if (!file || ![data writeToURL:file options:NSDataWritingAtomic error:&error]) {
         [self showError:error.localizedDescription];
         return;
     }
@@ -813,7 +817,39 @@
     [NSPasteboard.generalPasteboard setData:data forType:NSPasteboardTypePNG];
 
     puts(name.UTF8String);
+    fflush(stdout);
+    [self showSavedPreview:file];
+}
+
+- (void)cancelPreviewTimer {
+    [self.previewTimer invalidate];
+    self.previewTimer = nil;
+}
+
+- (void)closeSavedPreview {
+    [self cancelPreviewTimer];
+    [self.savedPreview orderOut:nil];
     exit(0);
+}
+
+- (void)schedulePreviewDismissal {
+    [self cancelPreviewTimer];
+    __weak ScreenshotApp *app = self;
+    self.previewTimer = [NSTimer scheduledTimerWithTimeInterval:RatioDefaultPreviewDuration repeats:NO
+        block:^(NSTimer *timer) { [app closeSavedPreview]; }];
+}
+
+- (void)showSavedPreview:(NSURL *)file {
+    NSPanel *panel = RatioCreatePreview(file);
+    if (!panel) exit(0);
+    self.savedPreview = panel;
+    CapturePreview *preview = (CapturePreview *)panel.contentView;
+    __weak ScreenshotApp *app = self;
+    preview.scheduleDismissal = ^{ [app schedulePreviewDismissal]; };
+    preview.cancelDismissal = ^{ [app cancelPreviewTimer]; };
+    preview.dismiss = ^{ [app closeSavedPreview]; };
+    [panel orderFrontRegardless];
+    if (!NSPointInRect(NSEvent.mouseLocation, panel.frame)) [self schedulePreviewDismissal];
 }
 
 - (void)showError:(NSString *)message {

@@ -5,8 +5,8 @@
 <key>CFBundleExecutable</key><string>RatioScreenshot</string>
 <key>CFBundleName</key><string>小红书比例截图</string>
 <key>CFBundleDisplayName</key><string>小红书比例截图</string>
-<key>CFBundleShortVersionString</key><string>0.9.2</string>
-<key>CFBundleVersion</key><string>17</string>
+<key>CFBundleShortVersionString</key><string>0.9.3</string>
+<key>CFBundleVersion</key><string>18</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>LSUIElement</key><true/>
 </dict></plist>

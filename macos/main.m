@@ -1,4 +1,5 @@
 #import <AppKit/AppKit.h>
+#import "../native/CapturePreview.h"
 #import "../native/OutputSize.h"
 #import "../native/ScrollCapture.h"
 #import <Carbon/Carbon.h>
@@ -686,58 +687,6 @@
 
 @end
 
-@interface CapturePreview : NSImageView <NSDraggingSource>
-@property(copy) NSURL *file;
-@property(copy) void (^scheduleDismissal)(void);
-@property(copy) void (^cancelDismissal)(void);
-@property(copy) void (^dismiss)(void);
-@property(strong) NSTrackingArea *hoverArea;
-@property BOOL dragging;
-@end
-
-@implementation CapturePreview
-- (BOOL)acceptsFirstMouse:(NSEvent *)event { return YES; }
-
-- (void)updateTrackingAreas {
-    [super updateTrackingAreas];
-    if (self.hoverArea) [self removeTrackingArea:self.hoverArea];
-    self.hoverArea = [[NSTrackingArea alloc] initWithRect:NSZeroRect
-        options:NSTrackingMouseEnteredAndExited | NSTrackingActiveAlways | NSTrackingInVisibleRect
-        owner:self userInfo:nil];
-    [self addTrackingArea:self.hoverArea];
-}
-
-- (void)mouseEntered:(NSEvent *)event { self.cancelDismissal(); }
-- (void)mouseExited:(NSEvent *)event {
-    if (!self.dragging) self.scheduleDismissal();
-}
-- (void)mouseDown:(NSEvent *)event { self.cancelDismissal(); }
-- (void)mouseUp:(NSEvent *)event {
-    if (!self.dragging) self.scheduleDismissal();
-}
-- (void)mouseDragged:(NSEvent *)event {
-    if (self.dragging) return;
-    self.dragging = YES;
-    self.cancelDismissal();
-    NSDraggingItem *item = [[NSDraggingItem alloc] initWithPasteboardWriter:self.file];
-    [item setDraggingFrame:self.bounds contents:self.image];
-    [self beginDraggingSessionWithItems:@[item] event:event source:self];
-}
-
-- (NSDragOperation)draggingSession:(NSDraggingSession *)session
-    sourceOperationMaskForDraggingContext:(NSDraggingContext)context {
-    return NSDragOperationCopy;
-}
-
-- (void)draggingSession:(NSDraggingSession *)session endedAtPoint:(NSPoint)point
-    operation:(NSDragOperation)operation {
-    self.dragging = NO;
-    self.dismiss();
-}
-@end
-
-#import "../native/RecentCapture.h"
-
 static NSString *const ShortcutPreference = @"captureShortcut";
 static NSString *const SoundPreference = @"captureSound";
 static NSString *const PreviewPreference = @"previewDuration";
@@ -759,7 +708,7 @@ static const Shortcut shortcuts[] = {
     {kVK_ANSI_4, cmdKey | optionKey | shiftKey, @"⌥⇧⌘4"},
     {0, 0, @"关闭"},
 };
-static const NSInteger previewDurations[] = {0, 2, 5, 10};
+static const NSInteger previewDurations[] = {0, 2, 3, 5, 10};
 
 static const NSInteger CustomShortcutIndex = sizeof(shortcuts) / sizeof(shortcuts[0]);
 
@@ -855,7 +804,7 @@ static OSStatus StartCapture(EventHandlerCallRef next, EventRef event, void *con
 @implementation ScreenshotApp
 - (void)applicationDidFinishLaunching:(NSNotification *)note {
     [NSUserDefaults.standardUserDefaults registerDefaults:@{
-        ShortcutPreference: @0, SoundPreference: @NO, PreviewPreference: @2,
+        ShortcutPreference: @0, SoundPreference: @NO, PreviewPreference: @(RatioDefaultPreviewDuration),
         DefaultRatioPreference: @0, CustomRatioPreference: @"3:4",
     }];
     self.status = [NSStatusBar.systemStatusBar statusItemWithLength:NSVariableStatusItemLength];
@@ -1295,55 +1244,24 @@ static OSStatus StartCapture(EventHandlerCallRef next, EventRef event, void *con
     [self cancelPreviewTimer];
     __weak ScreenshotApp *app = self;
     NSTimeInterval duration = [NSUserDefaults.standardUserDefaults doubleForKey:PreviewPreference];
-    self.previewTimer = [NSTimer scheduledTimerWithTimeInterval:duration > 0 ? duration : 2 repeats:NO block:^(NSTimer *timer) {
+    self.previewTimer = [NSTimer scheduledTimerWithTimeInterval:duration > 0 ? duration : RatioDefaultPreviewDuration repeats:NO block:^(NSTimer *timer) {
         [app dismissPreview];
     }];
 }
 
 - (void)showPreviewForFile:(NSURL *)file {
     [self dismissPreview];
-    NSImage *image = [[NSImage alloc] initWithContentsOfURL:file];
-    if (!image || image.size.width <= 0 || image.size.height <= 0) return;
-
-    NSScreen *screen = NSScreen.mainScreen;
-    for (NSScreen *candidate in NSScreen.screens) {
-        if (NSPointInRect(NSEvent.mouseLocation, candidate.frame)) { screen = candidate; break; }
-    }
-    if (!screen) return;
-    CGFloat scale = 156 / MAX(image.size.width, image.size.height);
-    NSSize size = NSMakeSize(ceil(image.size.width * scale), ceil(image.size.height * scale));
-    NSRect visible = screen.visibleFrame;
-    NSRect frame = NSMakeRect(NSMaxX(visible) - size.width - 16, NSMinY(visible) + 16,
-                             size.width, size.height);
-    NSPanel *panel = [[NSPanel alloc] initWithContentRect:frame
-        styleMask:NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel
-        backing:NSBackingStoreBuffered defer:NO];
-    panel.releasedWhenClosed = NO;
-    panel.level = NSFloatingWindowLevel;
-    panel.collectionBehavior = NSWindowCollectionBehaviorCanJoinAllSpaces |
-                               NSWindowCollectionBehaviorFullScreenAuxiliary;
-    panel.hidesOnDeactivate = NO;
-    panel.opaque = NO;
-    panel.backgroundColor = NSColor.clearColor;
-    panel.hasShadow = YES;
-
-    CapturePreview *preview = [[CapturePreview alloc] initWithFrame:NSMakeRect(0, 0, size.width, size.height)];
-    preview.image = image;
-    preview.imageScaling = NSImageScaleProportionallyUpOrDown;
-    preview.file = file;
-    preview.toolTip = @"拖动截图可发送或上传";
-    preview.wantsLayer = YES;
-    preview.layer.cornerRadius = 8;
-    preview.layer.masksToBounds = YES;
+    NSPanel *panel = RatioCreatePreview(file);
+    if (!panel) return;
+    CapturePreview *preview = (CapturePreview *)panel.contentView;
     __weak ScreenshotApp *app = self;
     preview.scheduleDismissal = ^{ [app schedulePreviewDismissal]; };
     preview.cancelDismissal = ^{ [app cancelPreviewTimer]; };
     preview.dismiss = ^{ [app dismissPreview]; };
 
-    panel.contentView = preview;
     self.preview = panel;
     [panel orderFrontRegardless];
-    if (!NSPointInRect(NSEvent.mouseLocation, frame)) [self schedulePreviewDismissal];
+    if (!NSPointInRect(NSEvent.mouseLocation, panel.frame)) [self schedulePreviewDismissal];
 }
 
 - (void)showError:(NSString *)message {
