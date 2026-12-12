@@ -162,6 +162,9 @@
     NSButton *cancel = [RatioToolbarButton buttonWithTitle:@"取消 (Esc)" target:self action:@selector(cancelSelection:)];
     cancel.frame = NSMakeRect(width - 99, 7, 91, 28);
     self.cancelButton = cancel;
+    for (NSButton *button in @[self.scrollButton, self.captureButton, cancel]) {
+        button.font = [NSFont systemFontOfSize:15 weight:NSFontWeightMedium];
+    }
     if (!self.longScreenshot) {
         self.captureButton.bezelColor = [NSColor colorWithSRGBRed:0.92 green:0.39 blue:0.36 alpha:1];
     }
