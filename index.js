@@ -72,7 +72,7 @@ export function apply(ctx) {
           directory = await mkdtemp(join(tmpdir(), 'dsh-ratio-screenshot-'));
           const binary = join(directory, 'capture');
           try {
-            await run('/usr/bin/xcrun', ['clang', '-fobjc-arc', '-framework', 'AppKit', '-framework', 'ScreenCaptureKit', '-framework', 'ApplicationServices',
+            await run('/usr/bin/xcrun', ['clang', '-fobjc-arc', '-framework', 'AppKit', '-framework', 'ScreenCaptureKit',
               source, '-o', binary], { timeout: 60_000 });
           } catch {
             return send(500, { message: '无法编译截图组件。请确认已安装 Xcode 命令行工具（xcode-select --install）。' });

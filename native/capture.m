@@ -1,5 +1,4 @@
 #import <AppKit/AppKit.h>
-#import "WindowFit.h"
 #import "ScrollCapture.h"
 
 @interface OverlayWindow : NSWindow
@@ -69,10 +68,6 @@
 @property BOOL adjustingWindow;
 @property(strong) NSButton *cancelButton;
 @property BOOL longScreenshot;
-@property BOOL pickingWindow;
-@property OutputSize windowFitSize;
-@property BOOL customWindowFit;
-@property CGWindowID placedWindow;
 @property(strong) NSButton *fitButton;
 @property(strong) RatioScrollCapture *longCapture;
 @property(strong) NSPanel *longPreviewPanel;
@@ -85,7 +80,7 @@
 @property(strong) NSPanel *selectionGrip;
 @property(strong) NSButton *scrollButton;
 @property(strong) NSButton *captureButton;
-@property(copy) void (^finish)(NSRect, NSData *);
+@property(copy) void (^finish)(NSRect);
 - (void)showSelectionControls;
 @end
 
@@ -94,7 +89,7 @@
 - (BOOL)acceptsFirstMouse:(NSEvent *)event { return YES; }
 - (void)resetCursorRects {
     [self addCursorRect:self.bounds cursor:NSCursor.crosshairCursor];
-    if (!self.pickingWindow && !NSIsEmptyRect(self.selected)) [self addCursorRect:self.selected cursor:NSCursor.openHandCursor];
+    if (!NSIsEmptyRect(self.selected)) [self addCursorRect:self.selected cursor:NSCursor.openHandCursor];
 }
 - (void)drawRect:(NSRect)dirty {
     [NSColor.clearColor setFill];
@@ -105,7 +100,7 @@
     [[NSColor colorWithWhite:0 alpha:self.adjustingWindow ? 0.12 : 0.48] setFill];
     [shade fill];
     // Borderless windows pass pointer events through fully transparent pixels.
-    [[NSColor colorWithWhite:0 alpha:(self.scrollingPage || self.placedWindow) ? 0.02 : 0.12] setFill];
+    [[NSColor colorWithWhite:0 alpha:self.scrollingPage ? 0.02 : 0.12] setFill];
     NSRectFillUsingOperation(self.selected, NSCompositingOperationSourceOver);
     [(self.adjustingWindow ? [NSColor colorWithSRGBRed:1 green:0.67 blue:0.60 alpha:1] : NSColor.whiteColor) setStroke];
     [NSBezierPath strokeRect:self.selected];
@@ -115,10 +110,6 @@
     NSRect previous = self.selected;
     if (NSEqualRects(previous, selection)) return;
     self.selected = selection;
-    if (self.placedWindow) {
-        self.placedWindow = kCGNullWindowID;
-        self.fitButton.title = @"窗口贴合";
-    }
     NSRect changed = NSUnionRect(previous, selection);
     [self setNeedsDisplayInRect:NSInsetRect(changed, -2, -2)];
 
@@ -142,7 +133,7 @@
 
 - (void)showSelectionControls {
     NSRect visible = self.window.screen.visibleFrame;
-    CGFloat width = self.longScreenshot ? 332 : 462;
+    CGFloat width = 332;
     NSRect frame = NSMakeRect(NSMidX(visible) - width / 2, NSMaxY(visible) - 58, width, 42);
     NSPanel *panel = [[NSPanel alloc] initWithContentRect:frame
         styleMask:NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel
@@ -170,11 +161,6 @@
     cancel.frame = NSMakeRect(width - 99, 7, 91, 28);
     self.cancelButton = cancel;
     if (!self.longScreenshot) {
-        self.fitButton = [RatioToolbarButton buttonWithTitle:@"窗口贴合" target:self action:@selector(toggleWindowPicker:)];
-        self.fitButton.frame = NSMakeRect(233, 7, 127, 28);
-        self.fitButton.enabled = NO;
-        self.fitButton.toolTip = @"点击可缩放的应用窗口，将真实窗口移动并缩放到选区。";
-        [panel.contentView addSubview:self.fitButton];
         self.captureButton.bezelColor = [NSColor colorWithSRGBRed:0.92 green:0.39 blue:0.36 alpha:1];
     }
     [panel.contentView addSubview:self.scrollButton];
@@ -280,10 +266,6 @@
     }
     self.scrollingWithSpace = NO;
     self.adjustingWindow = !self.adjustingWindow;
-    if (self.adjustingWindow && self.placedWindow) {
-        self.placedWindow = kCGNullWindowID;
-        self.fitButton.title = @"窗口贴合";
-    }
     [self setPageScrollingEnabled:self.adjustingWindow];
     self.needsDisplay = YES;
     if (!self.adjustingWindow) [self focusSelectionWindow];
@@ -297,51 +279,15 @@
     self.selectionGrip = nil;
     [self.selectionControls orderOut:nil];
     self.selectionControls = nil;
-    void (^finish)(NSRect, NSData *) = self.finish;
+    void (^finish)(NSRect) = self.finish;
     self.finish = nil;
-    if (finish) finish(selection, nil);
-}
-
-- (void)toggleWindowPicker:(id)sender {
-    if (!self.hasSelection || self.longScreenshot) return;
-    if (!self.pickingWindow && !AXIsProcessTrusted()) {
-        self.fitButton.title = @"需辅助功能权限";
-        self.fitButton.toolTip = @"在「系统设置 → 隐私与安全性 → 辅助功能」授权后，再点窗口贴合。";
-        AXIsProcessTrustedWithOptions((__bridge CFDictionaryRef)@{(__bridge NSString *)kAXTrustedCheckOptionPrompt: @YES});
-        return;
-    }
-    self.pickingWindow = !self.pickingWindow;
-    if (self.pickingWindow) {
-        self.scrollingWithSpace = NO;
-        self.adjustingWindow = NO;
-        [self setPageScrollingEnabled:NO];
-        self.needsDisplay = YES;
-        [self focusSelectionWindow];
-    }
-    self.fitButton.title = self.pickingWindow ? @"点击窗口…" : (self.placedWindow ? @"重新贴合" : @"窗口贴合");
-    self.scrollButton.enabled = !self.pickingWindow;
-    self.captureButton.enabled = !self.pickingWindow;
-    [self.window invalidateCursorRectsForView:self];
+    if (finish) finish(selection);
 }
 
 - (void)confirmSelection:(id)sender {
-    if (!self.hasSelection || self.pickingWindow) return;
+    if (!self.hasSelection) return;
     if (!self.longScreenshot) {
-        if (self.placedWindow) {
-            OutputSize canvas = RatioWindowCanvas(self.windowFitSize, self.customWindowFit,
-                self.selected, self.window.backingScaleFactor);
-            NSData *png = RatioCaptureFittedWindow(self.placedWindow, canvas);
-            if (!png) {
-                self.fitButton.title = @"重新贴合";
-                return;
-            }
-            void (^finish)(NSRect, NSData *) = self.finish;
-            self.finish = nil;
-            [self completeSelection:self.selected];
-            if (finish) finish(self.selected, png);
-        } else {
-            [self completeSelection:self.selected];
-        }
+        [self completeSelection:self.selected];
         return;
     }
     if (@available(macOS 14.0, *)) {
@@ -510,7 +456,6 @@
 }
 
 - (void)mouseDown:(NSEvent *)event {
-    if (self.pickingWindow) return;
     self.start = [self convertPoint:event.locationInWindow fromView:nil];
     self.lastDragPoint = self.start;
     self.selectionAtMouseDown = self.selected;
@@ -518,7 +463,6 @@
     [self.window makeFirstResponder:self];
 }
 - (void)mouseDragged:(NSEvent *)event {
-    if (self.pickingWindow) return;
     NSPoint start = self.start;
     NSPoint end = [self convertPoint:event.locationInWindow fromView:nil];
     if (self.movingSelection) {
@@ -542,30 +486,6 @@
                                     up ? start.y : start.y - height, width, height)];
 }
 - (void)mouseUp:(NSEvent *)event {
-    if (self.pickingWindow) {
-        NSPoint point = [self.window convertPointToScreen:event.locationInWindow];
-        CGFloat top = NSMaxY(NSScreen.screens.firstObject.frame);
-        RatioTargetWindow window = RatioWindowAtPoint(CGPointMake(point.x, top - point.y));
-        if (window.identifier == kCGNullWindowID) {
-            self.fitButton.title = @"再点窗口";
-            return;
-        }
-        NSRect target = [self selectionOnScreen];
-        CGRect bounds = CGRectMake(round(NSMinX(target)), round(top - NSMaxY(target)),
-                                   round(NSWidth(target)), round(NSHeight(target)));
-        NSString *failure = RatioPlaceWindow(window, bounds);
-        [self toggleWindowPicker:nil];
-        if (failure) {
-            self.fitButton.title = failure;
-            self.fitButton.toolTip = @"可先画大一点，或选择支持调整大小且已退出全屏的窗口。";
-            return;
-        }
-        self.placedWindow = window.identifier;
-        self.fitButton.title = @"已贴合";
-        self.fitButton.toolTip = @"窗口已移动并缩放到选区，按 Enter 保存。";
-        [self setNeedsDisplayInRect:self.selected];
-        return;
-    }
     if (self.movingSelection && event.clickCount == 2 &&
         fabs(event.locationInWindow.x - [self convertPoint:self.start toView:nil].x) < 3 &&
         fabs(event.locationInWindow.y - [self convertPoint:self.start toView:nil].y) < 3) {
@@ -580,7 +500,6 @@
     [self.window invalidateCursorRectsForView:self];
     self.scrollButton.enabled = self.hasSelection;
     self.captureButton.enabled = self.hasSelection;
-    self.fitButton.enabled = self.hasSelection;
     [self placeControlsBySelection];
     if (self.longPreviewPanel) {
         [self.longPreviewPanel setFrame:[self longPreviewFrameBeside:[self selectionOnScreen]] display:YES];
@@ -588,10 +507,6 @@
     if (self.hasSelection && !self.longScreenshot) [self setPageScrollingEnabled:NO];
 }
 - (void)keyDown:(NSEvent *)event {
-    if (self.pickingWindow) {
-        if (event.keyCode == 53) [self toggleWindowPicker:nil];
-        return;
-    }
     if (event.keyCode == 53) [self cancelSelection:nil];
     else if (event.keyCode == 36 || event.keyCode == 76) [self confirmSelection:nil];
     else if (event.keyCode == 49 && !self.longScreenshot && self.hasSelection &&
@@ -615,7 +530,6 @@
 
 @interface ScreenshotApp : NSObject <NSApplicationDelegate>
 @property OutputSize outputSize;
-@property BOOL customRatio;
 - (void)selectPreset;
 @property(strong) NSWindow *overlay;
 @property BOOL busy;
@@ -650,17 +564,11 @@
     view.longScreenshot = size.height == 0;
     if (!view.longScreenshot) view.ratio = (CGFloat)size.width / size.height;
     __weak ScreenshotApp *weakSelf = self;
-    view.windowFitSize = size;
-    view.customWindowFit = self.customRatio;
-    view.finish = ^(NSRect selected, NSData *fittedPNG) {
+    view.finish = ^(NSRect selected) {
         ScreenshotApp *app = weakSelf;
         [app.overlay orderOut:nil];
         app.overlay = nil;
         if (NSIsEmptyRect(selected)) { exit(3); }
-        if (fittedPNG) {
-            [app savePNG:fittedPNG];
-            return;
-        }
         NSRect region = NSIntegralRect(NSMakeRect(NSMinX(frame) + NSMinX(selected),
             primaryTop - NSMinY(frame) - NSMaxY(selected), NSWidth(selected), NSHeight(selected)));
         app.busy = YES;
@@ -765,7 +673,6 @@ int main(int argc, const char *argv[]) {
         NSApplication *app = NSApplication.sharedApplication;
         ScreenshotApp *delegate = [ScreenshotApp new];
         delegate.outputSize = size;
-        delegate.customRatio = argc == 3;
         app.delegate = delegate;
         [app setActivationPolicy:NSApplicationActivationPolicyAccessory];
         [app run];
