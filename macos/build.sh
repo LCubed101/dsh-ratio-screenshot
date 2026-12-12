@@ -17,7 +17,7 @@ trap cleanup EXIT
 app="$stage/小红书比例截图.app"
 mkdir -p "$app/Contents/MacOS"
 cp "$source_dir/Info.plist" "$app/Contents/Info.plist"
-xcrun clang -fobjc-arc -framework AppKit -framework Carbon -framework ScreenCaptureKit \
+xcrun clang -fobjc-arc -framework AppKit -framework Carbon -framework ScreenCaptureKit -framework ApplicationServices \
   "$source_dir/main.m" -o "$app/Contents/MacOS/RatioScreenshot"
 signing_dir="$HOME/Library/Application Support/比例截图/Signing"
 if [ -n "${MACOS_SIGN_IDENTITY:-}" ]; then

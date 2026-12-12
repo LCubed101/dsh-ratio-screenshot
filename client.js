@@ -169,7 +169,7 @@ window.__ModuleLoader__.load({
           selection = 'custom/' + ratio;
         }
         setBusy(true);
-        setMessage(preset === '5' ? '自由框选后点「开始长截图」' : '拖动框选后可按 Enter 截图，或点「窗口贴合」选择完整窗口。');
+        setMessage(preset === '5' ? '自由框选后点「开始长截图」' : '拖动框选后可按 Enter 截图，或点「窗口贴合」点击要移动和缩放的窗口。');
         try {
           const response = await fetch('/dsh-ratio-screenshot/capture/' + selection, {
             method: 'POST',
@@ -295,9 +295,9 @@ window.__ModuleLoader__.load({
             h('section', { className: 'ratio-card' },
               h('div', null,
                 h('h1', null, '小红书比例截图'),
-                h('p', null, '从网页、文档或对话直接截出 3:4 竖图。想保留整个窗口，框好后点「窗口贴合」，点选窗口可在框内预览，按 Enter 保存。'),
+                h('p', null, '从网页、文档或对话直接截出 3:4 竖图。框好后点「窗口贴合」，点击可缩放的窗口，窗口会移动到框内并调整大小。按 Enter 保存。'),
                 h(CaptureButton)),
-              h('div', { className: 'ratio-figure', role: 'img', 'aria-label': '横版窗口完整放进 3:4 画布' },
+              h('div', { className: 'ratio-figure', role: 'img', 'aria-label': '窗口按 3:4 画幅调整大小' },
                 h('div', { className: 'ratio-window' }, '3:4'))),
             h('dl', { className: 'ratio-guide' },
               h('div', null, h('dt', null, '微调选区'), h('dd', null, '直接拖动框内，按住空格可滚动网页。')),
