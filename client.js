@@ -169,7 +169,7 @@ window.__ModuleLoader__.load({
           selection = 'custom/' + ratio;
         }
         setBusy(true);
-        setMessage(preset === '5' ? '自由框选后点「开始长截图」' : '拖动框选后按 Enter 截图，或点「固定框调窗口」手动调整画面。');
+        setMessage(preset === '5' ? '自由框选后点「开始长截图」，上下滚动可实时拼接' : '拖动框选后按 Enter 截图。点「固定框调窗口」可让框留在原位，继续滚动页面。');
         try {
           const response = await fetch('/dsh-ratio-screenshot/capture/' + selection, {
             method: 'POST',
@@ -295,13 +295,13 @@ window.__ModuleLoader__.load({
             h('section', { className: 'ratio-card' },
               h('div', null,
                 h('h1', null, '小红书比例截图'),
-                h('p', null, '从网页、文档或对话直接截出 3:4 竖图。框好后可以点「固定框调窗口」，把框留在原地，自己拖动和缩放窗口。'),
+                h('p', null, '框出一张 3:4 图文需要的画面，或自由框选，把整段滚动内容拼成长图。'),
                 h(CaptureButton)),
-              h('div', { className: 'ratio-figure', role: 'img', 'aria-label': '窗口按 3:4 画幅调整大小' },
+              h('div', { className: 'ratio-figure', role: 'img', 'aria-label': '固定的 3:4 截图选区' },
                 h('div', { className: 'ratio-window' }, '3:4'))),
             h('dl', { className: 'ratio-guide' },
-              h('div', null, h('dt', null, '微调选区'), h('dd', null, '直接拖动框内。点「固定框调窗口」可操作下方窗口。')),
-              h('div', null, h('dt', null, '保存 PNG'), h('dd', null, '按 Enter 保存到桌面，同时复制到剪贴板。')),
+              h('div', null, h('dt', null, '固定 3:4，继续滚动'), h('dd', null, '点「固定框调窗口」，再滚动网页或调整窗口。标题和正文都进框后，点「截图」。')),
+              h('div', null, h('dt', null, '多屏拼成一张长图'), h('dd', null, '在 macOS 14+ 选择「长截图」，自由框选后上下滚动，可边截边看拼接预览。')),
               h('div', null, h('dt', null, '发进对话'), h('dd', null, '在输入框旁点击「最近截图」，把图片添加到草稿。'))))));
 
         });
