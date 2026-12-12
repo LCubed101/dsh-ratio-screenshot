@@ -4,7 +4,7 @@ window.__ModuleLoader__.load({
     const { createElement: h, useEffect, useRef, useState } = require('react');
     const panel = 'dsh-ratio-screenshot';
     const sidebarLabel = '📸 小红书比例截图';
-    const presets = ['3:4 小红书', '1:1 方形', '4:3 横版', '9:16 竖版', '16:9 横版', '长截图', '自定义比例'];
+    const presets = ['3:4 小红书', '1:1 方形', '4:3 横版', '9:16 竖版', '16:9 横版', '长截图', '自定义比例', '自由比例'];
     const preferenceKey = 'dsh-ratio-screenshot:ratio';
     const preferenceEvent = 'dsh-ratio-screenshot:ratio-change';
 
@@ -121,7 +121,7 @@ window.__ModuleLoader__.load({
       try {
         const stored = JSON.parse(window.localStorage.getItem(preferenceKey) || '{}');
         return {
-          preset: /^[0-6]$/.test(stored?.preset) ? String(stored.preset) : '0',
+          preset: /^[0-7]$/.test(stored?.preset) ? String(stored.preset) : '0',
           ratio: typeof stored?.ratio === 'string' ? normalizeRatio(stored.ratio) || '3:4' : '3:4',
         };
       } catch {
@@ -169,7 +169,11 @@ window.__ModuleLoader__.load({
           selection = 'custom/' + ratio;
         }
         setBusy(true);
-        setMessage(preset === '5' ? '自由框选后点「开始长截图」，上下滚动可实时拼接' : '拖动框选后按 Enter 截图。点「固定框调窗口」可让框留在原位，继续滚动页面。');
+        const tips = {
+          '5': '自由框选后点「开始长截图」，上下滚动可实时拼接。',
+          '7': '任意框选，松手后拖四角调整大小，拖框内移动。按 Enter 保存。',
+        };
+        setMessage(tips[preset] || '拖动框选后按 Enter 截图。点「固定框调窗口」可让框留在原位，继续滚动页面。');
         try {
           const response = await fetch('/dsh-ratio-screenshot/capture/' + selection, {
             method: 'POST',

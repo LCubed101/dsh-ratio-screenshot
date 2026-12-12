@@ -55,7 +55,7 @@ export function apply(ctx) {
           }
           return;
         }
-        const match = path.match(/^\/dsh-ratio-screenshot\/capture\/(?:([0-5])|custom\/([1-9]\d{0,3}):([1-9]\d{0,3}))$/);
+        const match = path.match(/^\/dsh-ratio-screenshot\/capture\/(?:([0-57])|custom\/([1-9]\d{0,3}):([1-9]\d{0,3}))$/);
         if (req.method !== 'POST' || !match) return send(404, {});
         if (req.headers['x-dsh-ratio-screenshot'] !== '1' ||
             req.headers['sec-fetch-site'] === 'cross-site') return send(403, {});

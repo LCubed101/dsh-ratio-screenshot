@@ -68,6 +68,8 @@
 @property BOOL adjustingWindow;
 @property(strong) NSButton *cancelButton;
 @property BOOL longScreenshot;
+@property BOOL freeRatio;
+@property NSInteger resizeCorner;
 @property(strong) NSButton *fitButton;
 @property(strong) RatioScrollCapture *longCapture;
 @property(strong) NSPanel *longPreviewPanel;
@@ -87,9 +89,52 @@
 @implementation Selection
 - (BOOL)acceptsFirstResponder { return YES; }
 - (BOOL)acceptsFirstMouse:(NSEvent *)event { return YES; }
+- (NSPoint)pointForCorner:(NSInteger)corner inRect:(NSRect)rect {
+    return NSMakePoint((corner & 1) ? NSMaxX(rect) : NSMinX(rect),
+                       (corner & 2) ? NSMaxY(rect) : NSMinY(rect));
+}
+
+- (NSInteger)resizeCornerAtPoint:(NSPoint)point {
+    if (!self.freeRatio || !self.hasSelection) return -1;
+    NSInteger nearest = -1;
+    CGFloat distance = 9;
+    for (NSInteger corner = 0; corner < 4; corner++) {
+        NSPoint center = [self pointForCorner:corner inRect:self.selected];
+        CGFloat candidate = hypot(point.x - center.x, point.y - center.y);
+        if (candidate < distance) {
+            distance = candidate;
+            nearest = corner;
+        }
+    }
+    return nearest;
+}
+
+- (void)resizeSelectionToPoint:(NSPoint)point {
+    NSRect original = self.selectionAtMouseDown;
+    NSInteger corner = self.resizeCorner;
+    NSPoint start = [self pointForCorner:corner inRect:original];
+    NSPoint anchor = [self pointForCorner:(corner ^ 3) inRect:original];
+    CGFloat x = start.x + point.x - self.start.x;
+    CGFloat y = start.y + point.y - self.start.y;
+    const CGFloat minimum = 12;
+    x = (corner & 1) ? MAX(anchor.x + minimum, MIN(NSMaxX(self.bounds), x))
+                     : MIN(anchor.x - minimum, MAX(NSMinX(self.bounds), x));
+    y = (corner & 2) ? MAX(anchor.y + minimum, MIN(NSMaxY(self.bounds), y))
+                     : MIN(anchor.y - minimum, MAX(NSMinY(self.bounds), y));
+    [self updateSelection:NSMakeRect(MIN(x, anchor.x), MIN(y, anchor.y),
+                                     fabs(x - anchor.x), fabs(y - anchor.y))];
+}
+
 - (void)resetCursorRects {
     [self addCursorRect:self.bounds cursor:NSCursor.crosshairCursor];
     if (!NSIsEmptyRect(self.selected)) [self addCursorRect:self.selected cursor:NSCursor.openHandCursor];
+    if (self.freeRatio && self.hasSelection && !self.adjustingWindow) {
+        for (NSInteger corner = 0; corner < 4; corner++) {
+            NSPoint point = [self pointForCorner:corner inRect:self.selected];
+            NSRect handle = NSIntersectionRect(self.bounds, NSMakeRect(point.x - 8, point.y - 8, 16, 16));
+            [self addCursorRect:handle cursor:NSCursor.crosshairCursor];
+        }
+    }
 }
 - (void)drawRect:(NSRect)dirty {
     [NSColor.clearColor setFill];
@@ -104,6 +149,14 @@
     NSRectFillUsingOperation(self.selected, NSCompositingOperationSourceOver);
     [(self.adjustingWindow ? [NSColor colorWithSRGBRed:1 green:0.67 blue:0.60 alpha:1] : NSColor.whiteColor) setStroke];
     [NSBezierPath strokeRect:self.selected];
+    if (self.freeRatio && self.hasSelection && !self.adjustingWindow) {
+        [NSColor.whiteColor setFill];
+        for (NSInteger corner = 0; corner < 4; corner++) {
+            NSPoint point = [self pointForCorner:corner inRect:self.selected];
+            NSRect handle = NSMakeRect(point.x - 4, point.y - 4, 8, 8);
+            [[NSBezierPath bezierPathWithRoundedRect:handle xRadius:2 yRadius:2] fill];
+        }
+    }
 
 }
 - (void)updateSelection:(NSRect)selection {
@@ -111,7 +164,7 @@
     if (NSEqualRects(previous, selection)) return;
     self.selected = selection;
     NSRect changed = NSUnionRect(previous, selection);
-    [self setNeedsDisplayInRect:NSInsetRect(changed, -2, -2)];
+    [self setNeedsDisplayInRect:NSInsetRect(changed, -8, -8)];
 
 }
 
@@ -462,12 +515,17 @@
     self.start = [self convertPoint:event.locationInWindow fromView:nil];
     self.lastDragPoint = self.start;
     self.selectionAtMouseDown = self.selected;
-    self.movingSelection = NSPointInRect(self.start, self.selected);
+    self.resizeCorner = [self resizeCornerAtPoint:self.start];
+    self.movingSelection = self.resizeCorner < 0 && NSPointInRect(self.start, self.selected);
     [self.window makeFirstResponder:self];
 }
 - (void)mouseDragged:(NSEvent *)event {
     NSPoint start = self.start;
     NSPoint end = [self convertPoint:event.locationInWindow fromView:nil];
+    if (self.freeRatio && self.resizeCorner >= 0) {
+        [self resizeSelectionToPoint:end];
+        return;
+    }
     if (self.movingSelection) {
         NSPoint last = self.lastDragPoint;
         self.lastDragPoint = end;
@@ -480,7 +538,7 @@
     CGFloat maxHeight = up ? NSMaxY(self.bounds) - start.y : start.y;
     CGFloat width = MIN(fabs(end.x - start.x), maxWidth);
     CGFloat height = MIN(fabs(end.y - start.y), maxHeight);
-    if (!self.longScreenshot) {
+    if (!self.longScreenshot && !self.freeRatio) {
         CGFloat requestedWidth = MAX(width, height * self.ratio);
         width = MIN(requestedWidth, MIN(maxWidth, maxHeight * self.ratio));
         height = width / self.ratio;
@@ -500,6 +558,7 @@
         [self updateSelection:self.selectionAtMouseDown];
     }
     self.movingSelection = NO;
+    self.resizeCorner = -1;
     [self.window invalidateCursorRectsForView:self];
     self.scrollButton.enabled = self.hasSelection;
     self.captureButton.enabled = self.hasSelection;
@@ -565,7 +624,9 @@
     window.hasShadow = NO;
     Selection *view = [[Selection alloc] initWithFrame:NSMakeRect(0, 0, frame.size.width, frame.size.height)];
     view.longScreenshot = size.height == 0;
-    if (!view.longScreenshot) view.ratio = (CGFloat)size.width / size.height;
+    view.freeRatio = size.height < 0;
+    view.resizeCorner = -1;
+    if (!view.longScreenshot && !view.freeRatio) view.ratio = (CGFloat)size.width / size.height;
     __weak ScreenshotApp *weakSelf = self;
     view.finish = ^(NSRect selected) {
         ScreenshotApp *app = weakSelf;
@@ -613,6 +674,7 @@
         [self showError:@"截图失败。请在系统设置 → 隐私与安全性 → 屏幕与系统录音中检查截图权限。"];
         return;
     }
+    if (size.height < 0) { [self savePNG:raw]; return; }
     // Convert the preset to its smallest integer ratio, then use as many
     // captured pixels as possible while keeping the requested aspect ratio.
     NSInteger divisor = size.width;
@@ -665,7 +727,9 @@
 
 int main(int argc, const char *argv[]) {
     OutputSize size;
-    if (argc == 2 && strlen(argv[1]) == 1 && argv[1][0] >= '0' && argv[1][0] < '0' + RatioCustomPreset) {
+    if (argc == 2 && strcmp(argv[1], "7") == 0) {
+        size = RatioFreeSize;
+    } else if (argc == 2 && strlen(argv[1]) == 1 && argv[1][0] >= '0' && argv[1][0] < '0' + RatioCustomPreset) {
         size = sizes[argv[1][0] - '0'];
     } else if (argc != 3 || strcmp(argv[1], "custom") != 0 ||
                !RatioParseCustom([NSString stringWithUTF8String:argv[2]], &size)) {
