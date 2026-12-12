@@ -1,3 +1,4 @@
+#pragma once
 #import <Foundation/Foundation.h>
 
 typedef struct { NSInteger width; NSInteger height; } OutputSize;

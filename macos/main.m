@@ -1,4 +1,5 @@
 #import <AppKit/AppKit.h>
+#import "../native/WindowFit.h"
 #import "../native/ScrollCapture.h"
 #import <Carbon/Carbon.h>
 #import <os/log.h>
@@ -68,6 +69,9 @@
 @property BOOL scrollingPage;
 @property BOOL scrollingWithSpace;
 @property BOOL longScreenshot;
+@property BOOL pickingWindow;
+@property CGWindowID fittedWindow;
+@property(strong) NSButton *fitButton;
 @property(strong) RatioScrollCapture *longCapture;
 @property(strong) NSPanel *longPreviewPanel;
 @property(strong) NSImageView *longPreviewImage;
@@ -79,7 +83,7 @@
 @property(strong) NSPanel *selectionGrip;
 @property(strong) NSButton *scrollButton;
 @property(strong) NSButton *captureButton;
-@property(copy) void (^finish)(NSRect);
+@property(copy) void (^finish)(NSRect, CGWindowID);
 - (void)showSelectionControls;
 @end
 
@@ -88,7 +92,7 @@
 - (BOOL)acceptsFirstMouse:(NSEvent *)event { return YES; }
 - (void)resetCursorRects {
     [self addCursorRect:self.bounds cursor:NSCursor.crosshairCursor];
-    if (!NSIsEmptyRect(self.selected)) [self addCursorRect:self.selected cursor:NSCursor.openHandCursor];
+    if (!self.pickingWindow && !NSIsEmptyRect(self.selected)) [self addCursorRect:self.selected cursor:NSCursor.openHandCursor];
 }
 - (void)drawRect:(NSRect)dirty {
     [NSColor.clearColor setFill];
@@ -132,7 +136,8 @@
 
 - (void)showSelectionControls {
     NSRect visible = self.window.screen.visibleFrame;
-    NSRect frame = NSMakeRect(NSMidX(visible) - 166, NSMaxY(visible) - 58, 332, 42);
+    CGFloat width = self.longScreenshot ? 332 : 426;
+    NSRect frame = NSMakeRect(NSMidX(visible) - width / 2, NSMaxY(visible) - 58, width, 42);
     NSPanel *panel = [[NSPanel alloc] initWithContentRect:frame
         styleMask:NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel
         backing:NSBackingStoreBuffered defer:NO];
@@ -156,7 +161,15 @@
     self.captureButton.frame = NSMakeRect(122, 7, 109, 28);
     self.captureButton.enabled = NO;
     NSButton *cancel = [RatioToolbarButton buttonWithTitle:@"取消 (Esc)" target:self action:@selector(cancelSelection:)];
-    cancel.frame = NSMakeRect(233, 7, 91, 28);
+    cancel.frame = NSMakeRect(width - 99, 7, 91, 28);
+    if (!self.longScreenshot) {
+        self.fitButton = [RatioToolbarButton buttonWithTitle:@"窗口贴合" target:self action:@selector(toggleWindowPicker:)];
+        self.fitButton.frame = NSMakeRect(233, 7, 91, 28);
+        self.fitButton.enabled = NO;
+        self.fitButton.toolTip = @"点击任意应用窗口，将完整窗口等比放入选定比例。";
+        [panel.contentView addSubview:self.fitButton];
+        self.captureButton.bezelColor = [NSColor colorWithSRGBRed:0.92 green:0.39 blue:0.36 alpha:1];
+    }
     [panel.contentView addSubview:self.scrollButton];
     [panel.contentView addSubview:self.captureButton];
     [panel.contentView addSubview:cancel];
@@ -261,13 +274,27 @@
     self.selectionGrip = nil;
     [self.selectionControls orderOut:nil];
     self.selectionControls = nil;
-    void (^finish)(NSRect) = self.finish;
+    void (^finish)(NSRect, CGWindowID) = self.finish;
     self.finish = nil;
-    if (finish) finish(selection);
+    if (finish) finish(selection, self.fittedWindow);
+}
+
+- (void)toggleWindowPicker:(id)sender {
+    if (!self.hasSelection || self.longScreenshot) return;
+    self.pickingWindow = !self.pickingWindow;
+    if (self.pickingWindow) {
+        self.scrollingWithSpace = NO;
+        [self setPageScrollingEnabled:NO];
+        [self focusSelectionWindow];
+    }
+    self.fitButton.title = self.pickingWindow ? @"点击窗口…" : @"窗口贴合";
+    self.scrollButton.enabled = !self.pickingWindow;
+    self.captureButton.enabled = !self.pickingWindow;
+    [self.window invalidateCursorRectsForView:self];
 }
 
 - (void)confirmSelection:(id)sender {
-    if (!self.hasSelection) return;
+    if (!self.hasSelection || self.pickingWindow) return;
     if (!self.longScreenshot) {
         [self completeSelection:self.selected];
         return;
@@ -438,6 +465,7 @@
 }
 
 - (void)mouseDown:(NSEvent *)event {
+    if (self.pickingWindow) return;
     self.start = [self convertPoint:event.locationInWindow fromView:nil];
     self.lastDragPoint = self.start;
     self.selectionAtMouseDown = self.selected;
@@ -445,6 +473,7 @@
     [self.window makeFirstResponder:self];
 }
 - (void)mouseDragged:(NSEvent *)event {
+    if (self.pickingWindow) return;
     NSPoint start = self.start;
     NSPoint end = [self convertPoint:event.locationInWindow fromView:nil];
     if (self.movingSelection) {
@@ -468,6 +497,18 @@
                                     up ? start.y : start.y - height, width, height)];
 }
 - (void)mouseUp:(NSEvent *)event {
+    if (self.pickingWindow) {
+        NSPoint point = [self.window convertPointToScreen:event.locationInWindow];
+        CGFloat top = NSMaxY(NSScreen.screens.firstObject.frame);
+        CGWindowID window = RatioWindowAtPoint(CGPointMake(point.x, top - point.y));
+        if (window == kCGNullWindowID) {
+            self.fitButton.title = @"再点窗口";
+            return;
+        }
+        self.fittedWindow = window;
+        [self completeSelection:self.selected];
+        return;
+    }
     if (self.movingSelection && event.clickCount == 2 &&
         fabs(event.locationInWindow.x - [self convertPoint:self.start toView:nil].x) < 3 &&
         fabs(event.locationInWindow.y - [self convertPoint:self.start toView:nil].y) < 3) {
@@ -482,6 +523,7 @@
     [self.window invalidateCursorRectsForView:self];
     self.scrollButton.enabled = self.hasSelection;
     self.captureButton.enabled = self.hasSelection;
+    self.fitButton.enabled = self.hasSelection;
     [self placeControlsBySelection];
     if (self.longPreviewPanel) {
         [self.longPreviewPanel setFrame:[self longPreviewFrameBeside:[self selectionOnScreen]] display:YES];
@@ -489,6 +531,10 @@
     if (self.hasSelection && !self.longScreenshot) [self setPageScrollingEnabled:NO];
 }
 - (void)keyDown:(NSEvent *)event {
+    if (self.pickingWindow) {
+        if (event.keyCode == 53) [self toggleWindowPicker:nil];
+        return;
+    }
     if (event.keyCode == 53) [self cancelSelection:nil];
     else if (event.keyCode == 36 || event.keyCode == 76) [self confirmSelection:nil];
     else if (event.keyCode == 49 && !self.longScreenshot && self.hasSelection &&
@@ -558,6 +604,7 @@
 @end
 
 #import "../native/OutputSize.h"
+#import "../native/RecentCapture.h"
 
 static NSString *const ShortcutPreference = @"captureShortcut";
 static NSString *const SoundPreference = @"captureSound";
@@ -691,6 +738,13 @@ static OSStatus StartCapture(EventHandlerCallRef next, EventRef event, void *con
         item.tag = index;
     }];
     [menu addItem:NSMenuItem.separatorItem];
+    NSMenu *recent = [NSMenu new];
+    NSMenuItem *recentItem = [menu addItemWithTitle:@"最近一张截图" action:NULL keyEquivalent:@""];
+    recentItem.submenu = recent;
+    NSMenuItem *copy = [recent addItemWithTitle:@"复制图片" action:@selector(copyRecentScreenshot:) keyEquivalent:@""];
+    copy.target = self;
+    NSMenuItem *preview = [recent addItemWithTitle:@"显示可拖拽预览" action:@selector(previewRecentScreenshot:) keyEquivalent:@""];
+    preview.target = self;
     NSMenuItem *settings = [menu addItemWithTitle:@"设置" action:NULL keyEquivalent:@""];
     settings.submenu = [self makeSettingsMenu];
     NSMenuItem *permissions = [menu addItemWithTitle:@"打开录屏设置" action:@selector(openScreenSettings:) keyEquivalent:@""];
@@ -912,6 +966,26 @@ static OSStatus StartCapture(EventHandlerCallRef next, EventRef event, void *con
     [self updateSettingsMenu];
 }
 
+- (void)copyRecentScreenshot:(NSMenuItem *)item {
+    NSData *png = [NSData dataWithContentsOfURL:RatioRecentPNGURL()];
+    if (!png.length) { [self showError:@"还没有最近截图。请先用小红书比例截图截一张。"]; return; }
+    [NSPasteboard.generalPasteboard clearContents];
+    [NSPasteboard.generalPasteboard setData:png forType:NSPasteboardTypePNG];
+    self.status.button.title = @"已复制";
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+        self.status.button.title = @"小红书比例截图";
+    });
+}
+
+- (void)previewRecentScreenshot:(NSMenuItem *)item {
+    NSURL *file = RatioRecentPNGURL();
+    if (![NSFileManager.defaultManager fileExistsAtPath:file.path]) {
+        [self showError:@"还没有最近截图。请先用小红书比例截图截一张。"];
+        return;
+    }
+    [self showPreviewForFile:file];
+}
+
 - (void)openScreenSettings:(NSMenuItem *)item {
     [NSWorkspace.sharedWorkspace openURL:[NSURL URLWithString:
         @"x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture"]];
@@ -957,7 +1031,8 @@ static OSStatus StartCapture(EventHandlerCallRef next, EventRef event, void *con
     view.longScreenshot = size.height == 0;
     if (!view.longScreenshot) view.ratio = (CGFloat)size.width / size.height;
     __weak ScreenshotApp *weakSelf = self;
-    view.finish = ^(NSRect selected) {
+    CGFloat backingScale = screen.backingScaleFactor;
+    view.finish = ^(NSRect selected, CGWindowID windowID) {
         ScreenshotApp *app = weakSelf;
         [app.overlay orderOut:nil];
         app.overlay = nil;
@@ -966,7 +1041,8 @@ static OSStatus StartCapture(EventHandlerCallRef next, EventRef event, void *con
             primaryTop - NSMinY(frame) - NSMaxY(selected), NSWidth(selected), NSHeight(selected)));
         app.busy = YES;
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 200 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
-            [app captureRegion:region outputSize:size];
+            OutputSize canvas = windowID ? RatioWindowCanvas(size, preset == RatioCustomPreset, selected, backingScale) : size;
+            [app captureRegion:region outputSize:canvas windowID:windowID];
             app.busy = NO;
         });
     };
@@ -986,14 +1062,16 @@ static OSStatus StartCapture(EventHandlerCallRef next, EventRef event, void *con
     os_log_info(OS_LOG_DEFAULT, "Ratio Screenshot selection ready: %ld:%ld", (long)size.width, (long)size.height);
 }
 
-- (void)captureRegion:(NSRect)region outputSize:(OutputSize)size {
+- (void)captureRegion:(NSRect)region outputSize:(OutputSize)size windowID:(CGWindowID)windowID {
     NSURL *temp = [[NSURL fileURLWithPath:NSTemporaryDirectory() isDirectory:YES]
         URLByAppendingPathComponent:[NSUUID.UUID.UUIDString stringByAppendingString:@".png"]];
     NSString *coords = [NSString stringWithFormat:@"%.0f,%.0f,%.0f,%.0f",
         region.origin.x, region.origin.y, region.size.width, region.size.height];
     NSTask *task = [NSTask new];
     task.executableURL = [NSURL fileURLWithPath:@"/usr/sbin/screencapture"];
-    task.arguments = @[@"-x", @"-R", coords, temp.path];
+    task.arguments = windowID
+        ? @[@"-x", @"-o", @"-l", [NSString stringWithFormat:@"%u", windowID], temp.path]
+        : @[@"-x", @"-R", coords, temp.path];
     NSError *error;
     if (![task launchAndReturnError:&error]) { [self showError:error.localizedDescription]; return; }
     [task waitUntilExit];
@@ -1001,7 +1079,17 @@ static OSStatus StartCapture(EventHandlerCallRef next, EventRef event, void *con
     [NSFileManager.defaultManager removeItemAtURL:temp error:NULL];
     NSBitmapImageRep *source = raw ? [[NSBitmapImageRep alloc] initWithData:raw] : nil;
     if (task.terminationStatus || !source) {
+        if (windowID) {
+            [self showError:@"无法截取该窗口。请确认窗口仍打开，并检查屏幕录制权限。"];
+            return;
+        }
         [self showError:@"截图失败。请在系统设置 → 隐私与安全性 → 屏幕与系统录音中检查截图权限。"];
+        return;
+    }
+    if (windowID) {
+        NSData *data = RatioFitWindowImage(source.CGImage, size);
+        if (data) [self savePNG:data];
+        else [self showError:@"无法生成窗口贴合图片。"];
         return;
     }
     // Convert the preset to its smallest integer ratio, then use as many
@@ -1041,6 +1129,7 @@ static OSStatus StartCapture(EventHandlerCallRef next, EventRef event, void *con
         [self showError:error.localizedDescription];
         return;
     }
+    RatioRememberRecentScreenshot(data);
     [NSPasteboard.generalPasteboard clearContents];
     [NSPasteboard.generalPasteboard setData:data forType:NSPasteboardTypePNG];
 
@@ -1052,7 +1141,7 @@ static OSStatus StartCapture(EventHandlerCallRef next, EventRef event, void *con
         player.arguments = @[sound];
         [player launchAndReturnError:NULL];
     }
-    [self showPreviewForFile:file];
+    if ([NSUserDefaults.standardUserDefaults integerForKey:PreviewPreference] > 0) [self showPreviewForFile:file];
     self.status.button.title = @"已截图";
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
         self.status.button.title = @"小红书比例截图";
@@ -1073,14 +1162,14 @@ static OSStatus StartCapture(EventHandlerCallRef next, EventRef event, void *con
 - (void)schedulePreviewDismissal {
     [self cancelPreviewTimer];
     __weak ScreenshotApp *app = self;
-    self.previewTimer = [NSTimer scheduledTimerWithTimeInterval:[NSUserDefaults.standardUserDefaults doubleForKey:PreviewPreference] repeats:NO block:^(NSTimer *timer) {
+    NSTimeInterval duration = [NSUserDefaults.standardUserDefaults doubleForKey:PreviewPreference];
+    self.previewTimer = [NSTimer scheduledTimerWithTimeInterval:duration > 0 ? duration : 2 repeats:NO block:^(NSTimer *timer) {
         [app dismissPreview];
     }];
 }
 
 - (void)showPreviewForFile:(NSURL *)file {
     [self dismissPreview];
-    if ([NSUserDefaults.standardUserDefaults integerForKey:PreviewPreference] == 0) return;
     NSImage *image = [[NSImage alloc] initWithContentsOfURL:file];
     if (!image || image.size.width <= 0 || image.size.height <= 0) return;
 

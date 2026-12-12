@@ -1,6 +1,6 @@
 {
   "name": "dsh-ratio-screenshot",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "description": "Fixed-ratio desktop screenshots for DeepSeek Harness on macOS",
   "type": "module",
   "main": "./index.js",
@@ -17,7 +17,10 @@
     "cordis.patch.yml",
     "native/capture.m",
     "native/ScrollCapture.h",
-    "native/OutputSize.h"
+    "native/OutputSize.h",
+    "native/RecentCapture.h",
+    "native/WindowFit.h",
+    "docs/window-fit.png"
   ],
   "engines": {
     "dsh": ">=0.2.2-rc.3"
