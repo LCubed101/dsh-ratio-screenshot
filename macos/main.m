@@ -253,7 +253,7 @@
     if (y < bottom) y = NSMaxY(selected) + margin;
     y = MAX(bottom, MIN(y, top));
     [self.selectionControls setFrameOrigin:NSMakePoint(x, y)];
-    if (!self.longScreenshot) [self placeGripOnSelection:selected visible:bounds];
+    if (!self.longCapture) [self placeGripOnSelection:selected visible:bounds];
 }
 
 - (void)placeGripOnSelection:(NSRect)selection visible:(NSRect)visible {
@@ -294,15 +294,22 @@
         self.ratioButton.action = @selector(changeSelectionRatio:);
         [self.ratioButton setAccessibilityLabel:@"调整当前选区比例"];
         self.ratioButton.toolTip = @"切换当前选区的比例，尽量保留选区中心和面积。";
-        NSArray<NSString *> *titles = @[@"3:4", @"1:1", @"4:3", @"9:16", @"16:9", @"自由比例"];
+        NSArray<NSString *> *titles = @[@"3:4", @"1:1", @"4:3", @"9:16", @"16:9", @"长截图", @"自由比例"];
         [titles enumerateObjectsUsingBlock:^(NSString *title, NSUInteger index, BOOL *stop) {
             [self.ratioButton addItemWithTitle:title];
             self.ratioButton.lastItem.tag = index < titles.count - 1 ? (NSInteger)index : RatioFreePreset;
         }];
 
         OutputSize current = self.selectedOutputSize;
-        NSInteger initial = RatioFreePreset;
-        if (!self.freeRatio) {
+        if (@available(macOS 14.0, *)) {
+            // The long capture option is available.
+        } else {
+            self.ratioButton.autoenablesItems = NO;
+            [self.ratioButton.menu itemWithTag:5].enabled = NO;
+        }
+
+        NSInteger initial = self.longScreenshot ? 5 : RatioFreePreset;
+        if (!self.freeRatio && !self.longScreenshot) {
             initial = RatioCustomPreset;
             for (NSInteger index = 0; index < RatioCustomPreset - 1; index++) {
                 if (current.width * sizes[index].height == current.height * sizes[index].width) {
@@ -328,8 +335,9 @@
 
 - (void)changeSelectionRatio:(NSPopUpButton *)sender {
     NSMenuItem *item = sender.selectedItem;
-    if (!item || !self.hasSelection) return;
+    if (!item || !self.hasSelection || self.longCapture) return;
     NSInteger preset = item.tag;
+    self.longScreenshot = preset == 5;
     self.freeRatio = preset == RatioFreePreset;
     OutputSize size = RatioFreeSize;
     if (preset == RatioCustomPreset) {
@@ -339,7 +347,7 @@
         size = sizes[preset];
     }
     self.selectedOutputSize = size;
-    if (!self.freeRatio) {
+    if (!self.freeRatio && !self.longScreenshot) {
         self.ratio = (CGFloat)size.width / size.height;
         NSRect previous = self.selected;
         NSRect bounds = self.bounds;
@@ -351,6 +359,13 @@
         CGFloat x = MAX(NSMinX(bounds), MIN(NSMidX(previous) - width / 2, NSMaxX(bounds) - width));
         CGFloat y = MAX(NSMinY(bounds), MIN(NSMidY(previous) - height / 2, NSMaxY(bounds) - height));
         [self updateSelection:NSMakeRect(x, y, width, height)];
+    }
+    self.adjustingWindow = NO;
+    self.scrollingWithSpace = NO;
+    [self setPageScrollingEnabled:NO];
+    if (self.longScreenshot) {
+        self.captureButton.title = @"开始长截图";
+        self.scrollButton.toolTip = @"开始前可以拖动整个选区。";
     }
     self.needsDisplay = YES;
     [self.window invalidateCursorRectsForView:self];
@@ -440,6 +455,7 @@
         void (^finish)(NSData *, NSString *) = self.longFinish;
         self.longFinish = nil;
         [self.selectionControls orderOut:nil];
+        [self.selectionGrip orderOut:nil];
         if (finish) finish(nil, @"长截图需要 macOS 14 或更新版本。");
     }
 }
@@ -546,6 +562,7 @@
     NSRect selected = [self selectionOnScreen];
     NSRect region = [self captureRegionForSelection:selected];
     self.recordingSelection = self.selected;
+    [self.selectionGrip orderOut:nil];
     self.captureButton.enabled = NO;
     self.captureButton.title = @"准备中…";
     self.scrollButton.enabled = NO;

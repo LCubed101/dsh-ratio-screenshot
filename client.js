@@ -299,7 +299,7 @@ window.__ModuleLoader__.load({
             h('section', { className: 'ratio-card' },
               h('div', null,
                 h('h1', null, '小红书比例截图'),
-                h('p', null, '选区上方可切换 3:4、1:1 或自由比例。想保留整段滚动内容时，可用长截图拼成一张。'),
+                h('p', null, '选区上方可切换 3:4、1:1、自由比例或长截图。切到长截图后，直接在原框里滚动拼接。'),
                 h(CaptureButton)),
               h('div', { className: 'ratio-figure', role: 'img', 'aria-label': '固定的 3:4 截图选区' },
                 h('div', { className: 'ratio-window' }, '3:4'))),
