@@ -55,9 +55,15 @@ static CGFloat RatioFrameDistance(CGRect first, CGRect second) {
 }
 
 static BOOL RatioApplyAXFrame(AXUIElementRef window, CGRect frame) {
-    BOOL sized = RatioAXWrite(window, kAXSizeAttribute, kAXValueCGSizeType, &frame.size);
+    CGRect before;
+    if (!RatioAXFrame(window, &before)) return NO;
+    BOOL sameSize = fabs(before.size.width - frame.size.width) <= 1 &&
+        fabs(before.size.height - frame.size.height) <= 1;
+    if (!sameSize && !RatioAXWrite(window, kAXSizeAttribute, kAXValueCGSizeType, &frame.size)) return NO;
+    // Electron may recenter the window while applying its new size.
+    if (!sameSize) [NSThread sleepForTimeInterval:0.35];
     BOOL moved = RatioAXWrite(window, kAXPositionAttribute, kAXValueCGPointType, &frame.origin);
-    return sized && moved;
+    return moved;
 }
 
 static NSString *RatioPlaceWindow(RatioTargetWindow target, CGRect destination) {

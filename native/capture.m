@@ -66,6 +66,8 @@
 @property BOOL movingSelection;
 @property BOOL scrollingPage;
 @property BOOL scrollingWithSpace;
+@property BOOL adjustingWindow;
+@property(strong) NSButton *cancelButton;
 @property BOOL longScreenshot;
 @property BOOL pickingWindow;
 @property OutputSize windowFitSize;
@@ -100,12 +102,12 @@
     NSBezierPath *shade = [NSBezierPath bezierPathWithRect:self.bounds];
     [shade appendBezierPathWithRect:self.selected];
     shade.windingRule = NSWindingRuleEvenOdd;
-    [[NSColor colorWithWhite:0 alpha:0.48] setFill];
+    [[NSColor colorWithWhite:0 alpha:self.adjustingWindow ? 0.12 : 0.48] setFill];
     [shade fill];
     // Borderless windows pass pointer events through fully transparent pixels.
     [[NSColor colorWithWhite:0 alpha:(self.scrollingPage || self.placedWindow) ? 0.02 : 0.12] setFill];
     NSRectFillUsingOperation(self.selected, NSCompositingOperationSourceOver);
-    [NSColor.whiteColor setStroke];
+    [(self.adjustingWindow ? [NSColor colorWithSRGBRed:1 green:0.67 blue:0.60 alpha:1] : NSColor.whiteColor) setStroke];
     [NSBezierPath strokeRect:self.selected];
 
 }
@@ -155,8 +157,8 @@
     if (self.longScreenshot) {
         self.scrollButton = [RatioToolbarButton buttonWithTitle:@"移动选区" target:self action:@selector(togglePageScrolling:)];
     } else {
-        self.scrollButton = [self moveButtonWithTitle:@"移动选区" action:@selector(togglePageScrolling:)];
-        self.scrollButton.toolTip = @"也可以抓住选区上边缘的拖动手柄。";
+        self.scrollButton = [RatioToolbarButton buttonWithTitle:@"固定框调窗口" target:self action:@selector(togglePageScrolling:)];
+        self.scrollButton.toolTip = @"固定选区，直接操作下方窗口。";
     }
     self.scrollButton.frame = NSMakeRect(8, 7, 112, 28);
     self.scrollButton.enabled = NO;
@@ -166,6 +168,7 @@
     self.captureButton.enabled = NO;
     NSButton *cancel = [RatioToolbarButton buttonWithTitle:@"取消 (Esc)" target:self action:@selector(cancelSelection:)];
     cancel.frame = NSMakeRect(width - 99, 7, 91, 28);
+    self.cancelButton = cancel;
     if (!self.longScreenshot) {
         self.fitButton = [RatioToolbarButton buttonWithTitle:@"窗口贴合" target:self action:@selector(toggleWindowPicker:)];
         self.fitButton.frame = NSMakeRect(233, 7, 127, 28);
@@ -238,8 +241,18 @@
     self.scrollingPage = enabled;
     self.window.ignoresMouseEvents = enabled;
     [self setNeedsDisplayInRect:self.selected];
-    self.scrollButton.title = enabled ? @"移动选区" : @"滚动页面";
-    self.scrollButton.toolTip = enabled ? @"点一下恢复拖框。" : @"按住空格滚动网页，松手恢复拖框。也可以点此切换。";
+    if (self.longScreenshot) {
+        self.scrollButton.title = @"移动选区";
+        return;
+    }
+    self.scrollButton.title = self.adjustingWindow ? @"恢复拖框" : @"固定框调窗口";
+    self.scrollButton.toolTip = self.adjustingWindow
+        ? @"框已固定。可拖动窗口、拉边缘或滚动页面。调好后点「截图」。"
+        : @"固定选区后可直接操作下方窗口。按住空格也可临时滚动页面。";
+    self.captureButton.title = self.adjustingWindow ? @"截图" : @"截图 (Enter)";
+    self.cancelButton.title = self.adjustingWindow ? @"取消" : @"取消 (Esc)";
+    if (self.adjustingWindow) [self.selectionGrip orderOut:nil];
+    else if (self.hasSelection && self.selectionGrip) [self.selectionGrip orderFrontRegardless];
 }
 
 - (void)focusSelectionWindow {
@@ -266,8 +279,14 @@
         return;
     }
     self.scrollingWithSpace = NO;
-    [self setPageScrollingEnabled:!self.scrollingPage];
-    if (!self.scrollingPage) [self focusSelectionWindow];
+    self.adjustingWindow = !self.adjustingWindow;
+    if (self.adjustingWindow && self.placedWindow) {
+        self.placedWindow = kCGNullWindowID;
+        self.fitButton.title = @"窗口贴合";
+    }
+    [self setPageScrollingEnabled:self.adjustingWindow];
+    self.needsDisplay = YES;
+    if (!self.adjustingWindow) [self focusSelectionWindow];
 }
 
 - (void)completeSelection:(NSRect)selection {
@@ -294,7 +313,9 @@
     self.pickingWindow = !self.pickingWindow;
     if (self.pickingWindow) {
         self.scrollingWithSpace = NO;
+        self.adjustingWindow = NO;
         [self setPageScrollingEnabled:NO];
+        self.needsDisplay = YES;
         [self focusSelectionWindow];
     }
     self.fitButton.title = self.pickingWindow ? @"点击窗口…" : (self.placedWindow ? @"重新贴合" : @"窗口贴合");

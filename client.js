@@ -295,12 +295,12 @@ window.__ModuleLoader__.load({
             h('section', { className: 'ratio-card' },
               h('div', null,
                 h('h1', null, '小红书比例截图'),
-                h('p', null, '从网页、文档或对话直接截出 3:4 竖图。框好后点「窗口贴合」，点击可缩放的窗口，窗口会移动到框内并调整大小。按 Enter 保存。'),
+                h('p', null, '从网页、文档或对话直接截出 3:4 竖图。框好后点「窗口贴合」，点击可缩放的窗口，窗口会移动到框内。也可以点「固定框调窗口」，把框留在原地，自己拖动和缩放窗口。'),
                 h(CaptureButton)),
               h('div', { className: 'ratio-figure', role: 'img', 'aria-label': '窗口按 3:4 画幅调整大小' },
                 h('div', { className: 'ratio-window' }, '3:4'))),
             h('dl', { className: 'ratio-guide' },
-              h('div', null, h('dt', null, '微调选区'), h('dd', null, '直接拖动框内，按住空格可滚动网页。')),
+              h('div', null, h('dt', null, '微调选区'), h('dd', null, '直接拖动框内。点「固定框调窗口」可操作下方窗口。')),
               h('div', null, h('dt', null, '保存 PNG'), h('dd', null, '按 Enter 保存到桌面，同时复制到剪贴板。')),
               h('div', null, h('dt', null, '发进对话'), h('dd', null, '在输入框旁点击「最近截图」，把图片添加到草稿。'))))));
 
