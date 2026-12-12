@@ -70,7 +70,10 @@
 @property BOOL scrollingWithSpace;
 @property BOOL longScreenshot;
 @property BOOL pickingWindow;
-@property CGWindowID fittedWindow;
+@property OutputSize windowFitSize;
+@property BOOL customWindowFit;
+@property(copy) NSData *fittedPNG;
+@property(strong) NSImage *fittedPreview;
 @property(strong) NSButton *fitButton;
 @property(strong) RatioScrollCapture *longCapture;
 @property(strong) NSPanel *longPreviewPanel;
@@ -83,7 +86,7 @@
 @property(strong) NSPanel *selectionGrip;
 @property(strong) NSButton *scrollButton;
 @property(strong) NSButton *captureButton;
-@property(copy) void (^finish)(NSRect, CGWindowID);
+@property(copy) void (^finish)(NSRect, NSData *);
 - (void)showSelectionControls;
 @end
 
@@ -105,6 +108,9 @@
     // Borderless windows pass pointer events through fully transparent pixels.
     [[NSColor colorWithWhite:0 alpha:self.scrollingPage ? 0.02 : 0.12] setFill];
     NSRectFillUsingOperation(self.selected, NSCompositingOperationSourceOver);
+    [self.fittedPreview drawInRect:self.selected fromRect:NSZeroRect
+                         operation:NSCompositingOperationSourceOver fraction:1
+                    respectFlipped:YES hints:nil];
     [NSColor.whiteColor setStroke];
     [NSBezierPath strokeRect:self.selected];
 
@@ -274,9 +280,9 @@
     self.selectionGrip = nil;
     [self.selectionControls orderOut:nil];
     self.selectionControls = nil;
-    void (^finish)(NSRect, CGWindowID) = self.finish;
+    void (^finish)(NSRect, NSData *) = self.finish;
     self.finish = nil;
-    if (finish) finish(selection, self.fittedWindow);
+    if (finish) finish(selection, NSIsEmptyRect(selection) ? nil : self.fittedPNG);
 }
 
 - (void)toggleWindowPicker:(id)sender {
@@ -287,7 +293,7 @@
         [self setPageScrollingEnabled:NO];
         [self focusSelectionWindow];
     }
-    self.fitButton.title = self.pickingWindow ? @"点击窗口…" : @"窗口贴合";
+    self.fitButton.title = self.pickingWindow ? @"点击窗口…" : (self.fittedPNG ? @"更换窗口" : @"窗口贴合");
     self.scrollButton.enabled = !self.pickingWindow;
     self.captureButton.enabled = !self.pickingWindow;
     [self.window invalidateCursorRectsForView:self];
@@ -467,6 +473,12 @@
 - (void)mouseDown:(NSEvent *)event {
     if (self.pickingWindow) return;
     self.start = [self convertPoint:event.locationInWindow fromView:nil];
+    if (self.fittedPNG && !NSPointInRect(self.start, self.selected)) {
+        self.fittedPNG = nil;
+        self.fittedPreview = nil;
+        self.fitButton.title = @"窗口贴合";
+        [self setNeedsDisplayInRect:self.selected];
+    }
     self.lastDragPoint = self.start;
     self.selectionAtMouseDown = self.selected;
     self.movingSelection = NSPointInRect(self.start, self.selected);
@@ -505,8 +517,19 @@
             self.fitButton.title = @"再点窗口";
             return;
         }
-        self.fittedWindow = window;
-        [self completeSelection:self.selected];
+        OutputSize canvas = RatioWindowCanvas(self.windowFitSize, self.customWindowFit,
+            self.selected, self.window.backingScaleFactor);
+        NSData *png = RatioCaptureFittedWindow(window, canvas);
+        if (!png) {
+            self.fitButton.title = @"重试贴合";
+            self.fitButton.toolTip = @"窗口截取失败。请确认窗口仍打开，并检查屏幕录制权限。";
+            return;
+        }
+        self.fittedPNG = png;
+        self.fittedPreview = [[NSImage alloc] initWithData:png];
+        self.fitButton.toolTip = @"点击后选择另一个窗口；按 Enter 保存当前预览。";
+        [self toggleWindowPicker:nil];
+        [self setNeedsDisplayInRect:self.selected];
         return;
     }
     if (self.movingSelection && event.clickCount == 2 &&
@@ -1031,18 +1054,22 @@ static OSStatus StartCapture(EventHandlerCallRef next, EventRef event, void *con
     view.longScreenshot = size.height == 0;
     if (!view.longScreenshot) view.ratio = (CGFloat)size.width / size.height;
     __weak ScreenshotApp *weakSelf = self;
-    CGFloat backingScale = screen.backingScaleFactor;
-    view.finish = ^(NSRect selected, CGWindowID windowID) {
+    view.windowFitSize = size;
+    view.customWindowFit = preset == RatioCustomPreset;
+    view.finish = ^(NSRect selected, NSData *fittedPNG) {
         ScreenshotApp *app = weakSelf;
         [app.overlay orderOut:nil];
         app.overlay = nil;
         if (NSIsEmptyRect(selected)) return;
+        if (fittedPNG) {
+            [app savePNG:fittedPNG];
+            return;
+        }
         NSRect region = NSIntegralRect(NSMakeRect(NSMinX(frame) + NSMinX(selected),
             primaryTop - NSMinY(frame) - NSMaxY(selected), NSWidth(selected), NSHeight(selected)));
         app.busy = YES;
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 200 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
-            OutputSize canvas = windowID ? RatioWindowCanvas(size, preset == RatioCustomPreset, selected, backingScale) : size;
-            [app captureRegion:region outputSize:canvas windowID:windowID];
+            [app captureRegion:region outputSize:size];
             app.busy = NO;
         });
     };
@@ -1062,16 +1089,14 @@ static OSStatus StartCapture(EventHandlerCallRef next, EventRef event, void *con
     os_log_info(OS_LOG_DEFAULT, "Ratio Screenshot selection ready: %ld:%ld", (long)size.width, (long)size.height);
 }
 
-- (void)captureRegion:(NSRect)region outputSize:(OutputSize)size windowID:(CGWindowID)windowID {
+- (void)captureRegion:(NSRect)region outputSize:(OutputSize)size {
     NSURL *temp = [[NSURL fileURLWithPath:NSTemporaryDirectory() isDirectory:YES]
         URLByAppendingPathComponent:[NSUUID.UUID.UUIDString stringByAppendingString:@".png"]];
     NSString *coords = [NSString stringWithFormat:@"%.0f,%.0f,%.0f,%.0f",
         region.origin.x, region.origin.y, region.size.width, region.size.height];
     NSTask *task = [NSTask new];
     task.executableURL = [NSURL fileURLWithPath:@"/usr/sbin/screencapture"];
-    task.arguments = windowID
-        ? @[@"-x", @"-o", @"-l", [NSString stringWithFormat:@"%u", windowID], temp.path]
-        : @[@"-x", @"-R", coords, temp.path];
+    task.arguments = @[@"-x", @"-R", coords, temp.path];
     NSError *error;
     if (![task launchAndReturnError:&error]) { [self showError:error.localizedDescription]; return; }
     [task waitUntilExit];
@@ -1079,17 +1104,7 @@ static OSStatus StartCapture(EventHandlerCallRef next, EventRef event, void *con
     [NSFileManager.defaultManager removeItemAtURL:temp error:NULL];
     NSBitmapImageRep *source = raw ? [[NSBitmapImageRep alloc] initWithData:raw] : nil;
     if (task.terminationStatus || !source) {
-        if (windowID) {
-            [self showError:@"无法截取该窗口。请确认窗口仍打开，并检查屏幕录制权限。"];
-            return;
-        }
         [self showError:@"截图失败。请在系统设置 → 隐私与安全性 → 屏幕与系统录音中检查截图权限。"];
-        return;
-    }
-    if (windowID) {
-        NSData *data = RatioFitWindowImage(source.CGImage, size);
-        if (data) [self savePNG:data];
-        else [self showError:@"无法生成窗口贴合图片。"];
         return;
     }
     // Convert the preset to its smallest integer ratio, then use as many

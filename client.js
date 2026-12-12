@@ -295,7 +295,7 @@ window.__ModuleLoader__.load({
             h('section', { className: 'ratio-card' },
               h('div', null,
                 h('h1', null, '小红书比例截图'),
-                h('p', null, '从网页、文档或对话直接截出 3:4 竖图。想保留整个窗口，框好后点「窗口贴合」。'),
+                h('p', null, '从网页、文档或对话直接截出 3:4 竖图。想保留整个窗口，框好后点「窗口贴合」，点选窗口可在框内预览，按 Enter 保存。'),
                 h(CaptureButton)),
               h('div', { className: 'ratio-figure', role: 'img', 'aria-label': '横版窗口完整放进 3:4 画布' },
                 h('div', { className: 'ratio-window' }, '3:4'))),

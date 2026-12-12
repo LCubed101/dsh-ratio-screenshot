@@ -56,3 +56,17 @@ static OutputSize RatioWindowCanvas(OutputSize size, BOOL custom, NSRect selecti
                                                      NSHeight(selection) * backingScale / heightUnit)));
     return (OutputSize){widthUnit * copies, heightUnit * copies};
 }
+
+static NSData *RatioCaptureFittedWindow(CGWindowID window, OutputSize canvas) {
+    NSURL *file = [[NSURL fileURLWithPath:NSTemporaryDirectory() isDirectory:YES]
+        URLByAppendingPathComponent:[NSUUID.UUID.UUIDString stringByAppendingString:@".png"]];
+    NSTask *task = [NSTask new];
+    task.executableURL = [NSURL fileURLWithPath:@"/usr/sbin/screencapture"];
+    task.arguments = @[@"-x", @"-o", @"-l", [NSString stringWithFormat:@"%u", window], file.path];
+    if (![task launchAndReturnError:NULL]) return nil;
+    [task waitUntilExit];
+    NSData *raw = task.terminationStatus ? nil : [NSData dataWithContentsOfURL:file];
+    [NSFileManager.defaultManager removeItemAtURL:file error:NULL];
+    NSBitmapImageRep *bitmap = raw ? [[NSBitmapImageRep alloc] initWithData:raw] : nil;
+    return RatioFitWindowImage(bitmap.CGImage, canvas);
+}
