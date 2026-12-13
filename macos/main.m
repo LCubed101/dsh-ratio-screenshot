@@ -805,7 +805,7 @@ static OSStatus StartCapture(EventHandlerCallRef next, EventRef event, void *con
 - (void)applicationDidFinishLaunching:(NSNotification *)note {
     [NSUserDefaults.standardUserDefaults registerDefaults:@{
         ShortcutPreference: @0, SoundPreference: @NO, PreviewPreference: @(RatioDefaultPreviewDuration),
-        DefaultRatioPreference: @0, CustomRatioPreference: @"3:4",
+        DefaultRatioPreference: @(RatioFreePreset), CustomRatioPreference: @"3:4",
     }];
     self.status = [NSStatusBar.systemStatusBar statusItemWithLength:NSVariableStatusItemLength];
     self.status.button.title = @"小红书比例截图";
@@ -1009,7 +1009,7 @@ static OSStatus StartCapture(EventHandlerCallRef next, EventRef event, void *con
 
 - (NSInteger)preferredRatio {
     NSInteger value = [NSUserDefaults.standardUserDefaults integerForKey:DefaultRatioPreference];
-    return (value >= 0 && value < RatioCustomPreset - 1) || value == RatioCustomPreset || value == RatioFreePreset ? value : 0;
+    return (value >= 0 && value < RatioCustomPreset - 1) || value == RatioCustomPreset || value == RatioFreePreset ? value : RatioFreePreset;
 }
 
 - (void)changeRatio:(NSMenuItem *)item {

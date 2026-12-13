@@ -5,6 +5,7 @@ window.__ModuleLoader__.load({
     const panel = 'dsh-ratio-screenshot';
     const sidebarLabel = '📸 小红书比例截图';
     const presets = ['3:4 小红书', '1:1 方形', '4:3 横版', '9:16 竖版', '16:9 横版', '长截图', '自定义比例', '自由比例'];
+    const freePreset = '7';
     const preferenceKey = 'dsh-ratio-screenshot:ratio';
     const preferenceEvent = 'dsh-ratio-screenshot:ratio-change';
 
@@ -121,11 +122,11 @@ window.__ModuleLoader__.load({
       try {
         const stored = JSON.parse(window.localStorage.getItem(preferenceKey) || '{}');
         return {
-          preset: /^[0-7]$/.test(stored?.preset) ? String(stored.preset) : '0',
+          preset: /^[0-7]$/.test(stored?.preset) ? String(stored.preset) : freePreset,
           ratio: typeof stored?.ratio === 'string' ? normalizeRatio(stored.ratio) || '3:4' : '3:4',
         };
       } catch {
-        return { preset: '0', ratio: '3:4' };
+        return { preset: freePreset, ratio: '3:4' };
       }
     }
 
