@@ -1,11 +1,9 @@
-# 📸 小红书比例截图
+# 📸 Screenshot
 
 **网页、文档、聊天，直接截成 3:4 竖图。**
 从 macOS 菜单栏或 DeepSeek Harness 开始，省去发布前再裁一次图。
 
 [Mac 菜单栏安装](#mac-菜单栏) · [DeepSeek Harness 安装](#deepseek-harness-插件) · [下载发行包](https://github.com/LCubed101/dsh-ratio-screenshot/releases/latest)
-
-![固定 3:4 截图框和下方可移动的应用窗口示意](docs/fixed-frame.png)
 
 ## 固定一个框，截取两种结果
 
@@ -37,7 +35,7 @@ PNG 保存到桌面并复制到剪贴板。Mac 菜单栏版和 Harness 截图后
 open "$HOME/Applications/小红书比例截图.app"
 ```
 
-点顶部菜单栏的「小红书比例截图」选择比例。截图后，右下角默认显示 3 秒可拖拽缩略图，鼠标悬停会暂停关闭。应用运行时，在任意 App 按 **⌃4** 可直接进入自由框选。菜单栏「小红书比例截图 → 设置」可录入自定义全局快捷键、选择或输入默认宽高比，并调整声音与预览时长，即时生效。默认快捷键为 Ctrl + 4，默认比例为自由比例。菜单栏「最近一张截图」可以复制图片或重新打开拖拽预览。首次使用时按 macOS 提示授予屏幕录制权限。
+点顶部菜单栏的「Screenshot」选择比例。截图后，右下角默认显示 3 秒可拖拽缩略图，鼠标悬停会暂停关闭。应用运行时，在任意 App 按 **⌃4** 可直接进入自由框选。菜单栏「Screenshot → 设置」可录入自定义全局快捷键、选择或输入默认宽高比，并调整声音与预览时长，即时生效。默认快捷键为 Ctrl + 4，默认比例为自由比例。菜单栏「最近一张截图」可以复制图片或重新打开拖拽预览。首次使用时按 macOS 提示授予屏幕录制权限。
 
 ### 更新与录屏权限
 
@@ -61,7 +59,7 @@ github:LCubed101/dsh-ratio-screenshot
 dsh plugin --profile desktop add github:LCubed101/dsh-ratio-screenshot
 ```
 
-安装后重开 Harness，从左侧底部打开「📸 小红书比例截图」，或点输入框旁的「截图」。比例会记住，首次使用时按系统提示授予屏幕录制权限。截图在本机生成，点击输入框旁的「最近截图」可把最新一张添加到当前草稿。
+安装后重开 Harness，从左侧底部打开「📸 Screenshot」，或点输入框旁的「截图」。比例会记住，首次使用时按系统提示授予屏幕录制权限。截图在本机生成，点击输入框旁的「最近截图」可把最新一张添加到当前草稿。
 
 插件参考了 [dsh-screenshot-macos](https://github.com/zhaoyanbo1/dsh-screenshot-macos) 的 Harness 插槽和宿主路由接入方式。
 

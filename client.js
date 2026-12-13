@@ -3,7 +3,7 @@ window.__ModuleLoader__.load({
   factory(require) {
     const { createElement: h, useEffect, useRef, useState } = require('react');
     const panel = 'dsh-ratio-screenshot';
-    const sidebarLabel = '📸 小红书比例截图';
+    const sidebarLabel = '📸 Screenshot';
     const presets = ['3:4 小红书', '1:1 方形', '4:3 横版', '9:16 竖版', '16:9 横版', '长截图', '自定义比例', '自由比例'];
     const freePreset = '7';
     const preferenceKey = 'dsh-ratio-screenshot:ratio';
@@ -211,7 +211,7 @@ window.__ModuleLoader__.load({
           if (currentComposer.current?.sessionId !== sessionId) return;
           conversation = pluginContext?.get('conversation');
           if (typeof conversation?.createDrafts !== 'function') throw new Error('当前对话不支持添加截图附件。');
-          const file = new File([png], '小红书比例截图.png', { type: 'image/png' });
+          const file = new File([png], 'Screenshot.png', { type: 'image/png' });
           drafts = await conversation.createDrafts(sessionId, [file], true);
           const ids = Array.isArray(drafts) ? drafts.map((draft) => draft?.id).filter((id) => typeof id === 'string') : [];
           const current = currentComposer.current;
@@ -299,7 +299,7 @@ window.__ModuleLoader__.load({
           }, () => h('main', { className: 'ratio-workspace' },
             h('section', { className: 'ratio-card' },
               h('div', null,
-                h('h1', null, '小红书比例截图'),
+                h('h1', null, 'Screenshot'),
                 h('p', null, '选区上方可切换 3:4、1:1、自由比例或长截图。切到长截图后，直接在原框里滚动拼接。'),
                 h(CaptureButton)),
               h('div', { className: 'ratio-figure', role: 'img', 'aria-label': '固定的 3:4 截图选区' },
@@ -315,7 +315,7 @@ window.__ModuleLoader__.load({
           name: 'conversation.input.left',
           id: 'dsh-ratio-screenshot',
           order: 21,
-          label: () => '小红书比例截图',
+          label: () => 'Screenshot',
           inject: (sessionId) => ({ sessionId: typeof sessionId === 'string' ? sessionId : undefined }),
         }, (props) => h(CaptureButton, { composer: props, pluginContext: ctx })));
       },

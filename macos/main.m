@@ -808,7 +808,7 @@ static OSStatus StartCapture(EventHandlerCallRef next, EventRef event, void *con
         DefaultRatioPreference: @(RatioFreePreset), CustomRatioPreference: @"3:4",
     }];
     self.status = [NSStatusBar.systemStatusBar statusItemWithLength:NSVariableStatusItemLength];
-    self.status.button.title = @"小红书比例截图";
+    self.status.button.title = @"Screenshot";
     NSMenu *menu = [NSMenu new];
     self.shortcutHint = [menu addItemWithTitle:@"全局快捷键" action:NULL keyEquivalent:@""];
     [menu addItem:NSMenuItem.separatorItem];
@@ -833,7 +833,7 @@ static OSStatus StartCapture(EventHandlerCallRef next, EventRef event, void *con
     settings.submenu = [self makeSettingsMenu];
     NSMenuItem *permissions = [menu addItemWithTitle:@"打开录屏设置" action:@selector(openScreenSettings:) keyEquivalent:@""];
     permissions.target = self;
-    [menu addItemWithTitle:@"退出小红书比例截图" action:@selector(terminate:) keyEquivalent:@"q"];
+    [menu addItemWithTitle:@"退出 Screenshot" action:@selector(terminate:) keyEquivalent:@"q"];
     self.status.menu = menu;
 
     EventTypeSpec type = {kEventClassKeyboard, kEventHotKeyPressed};
@@ -1057,19 +1057,19 @@ static OSStatus StartCapture(EventHandlerCallRef next, EventRef event, void *con
 
 - (void)copyRecentScreenshot:(NSMenuItem *)item {
     NSData *png = [NSData dataWithContentsOfURL:RatioRecentPNGURL()];
-    if (!png.length) { [self showError:@"还没有最近截图。请先用小红书比例截图截一张。"]; return; }
+    if (!png.length) { [self showError:@"还没有最近截图。请先用 Screenshot 截一张。"]; return; }
     [NSPasteboard.generalPasteboard clearContents];
     [NSPasteboard.generalPasteboard setData:png forType:NSPasteboardTypePNG];
     self.status.button.title = @"已复制";
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
-        self.status.button.title = @"小红书比例截图";
+        self.status.button.title = @"Screenshot";
     });
 }
 
 - (void)previewRecentScreenshot:(NSMenuItem *)item {
     NSURL *file = RatioRecentPNGURL();
     if (![NSFileManager.defaultManager fileExistsAtPath:file.path]) {
-        [self showError:@"还没有最近截图。请先用小红书比例截图截一张。"];
+        [self showError:@"还没有最近截图。请先用 Screenshot 截一张。"];
         return;
     }
     [self showPreviewForFile:file];
@@ -1225,7 +1225,7 @@ static OSStatus StartCapture(EventHandlerCallRef next, EventRef event, void *con
     if ([NSUserDefaults.standardUserDefaults integerForKey:PreviewPreference] > 0) [self showPreviewForFile:file];
     self.status.button.title = @"已截图";
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
-        self.status.button.title = @"小红书比例截图";
+        self.status.button.title = @"Screenshot";
     });
 }
 
